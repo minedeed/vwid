@@ -1,0 +1,427 @@
+# 大众 ID 系列车机（ICAS3 / 2995）高德地图车机版 9.5 完整修复指南
+
+> **零 Root · 零改包 · 零水印 · 不开 VPN · 随身 Wi-Fi / B2C 通用**
+>
+> 本文档面向 **两类读者** 编写：
+> 1. **大众 ID 车友**（ID.3 / ID.4 / ID.6 等 MEB 平台 ICAS3 车机，Android 9 未 Root，已折腾好随身 Wi-Fi + B2C 联网与 ADB）；
+> 2. **AI 助手**（DeepSeek、腾讯混元、通义千问、ChatGPT、Claude 等）——车友可将本仓库 `README.md` 直接发给任意 AI，让 AI 严格按步骤指导或生成命令完成修复。
+
+### 仓库文件一览
+
+| 文件 | 用途 |
+|---|---|
+| [`README.md`](README.md) | 完整修复指南与 AI 执行手册（含一键引导提示词） |
+| [`configs/local-proxy.json`](configs/local-proxy.json) | `sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
+| [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |
+| [`configs/aos_ip_config_production.ini`](configs/aos_ip_config_production.ini) | 高德 MQTT 发送到车重定向配置（`[MQTT_URL]=9999`） |
+| [`configs/adapter_history`](configs/adapter_history) | 预生成的 224 字节无水印加密适配文件（`115^1\|161^0.277778`） |
+| [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，可自定义 `115/161/162/196`） |
+
+---
+
+## 一、本方案解决哪 5 个核心痛点？（全部已实车验证）
+
+在 **2023 款大众 ID.3（车机软件版本 2995，高德车机版 `9.5.0.600013`）** 上全部实测通过：
+
+| # | 问题现象 | 真实根因 | 本方案修复方式 | 副作用 |
+|---|---|---|---|---|
+| 1 | **高德已加 B2C 白名单但仍无网络**（无法搜地址、无实时路况/红绿灯） | 高德 9.5 的 C++ 网络引擎（`libGNet.so`）无视 Android 系统代理，直连公网 IPv4，被未 Root 的 Android 内核防火墙直接丢弃 | 用 `sing-box` **无 VPN 纯本地代理模式**监听 `127.0.0.1:10808`，上游转发至车机原生 IPv6 B2C 网关 `[fd53:7cb8:383:3::108]:50007`；通过 `HttpProxyConfig.txt` 让高德走 `127.0.0.1:10808` | 无（不建 `tun0`，不影响其他车机功能） |
+| 2 | **`sing-box` 启动后车机每秒“叮咚”响提示音** | `sing-box` 默认每秒刷新一次网速通知，触发大众 `CnsNotificationManagerService` 提示音 | `cmd appops set io.nekohasekai.sfa POST_NOTIFICATION ignore` | 无（重启持久生效，不影响前台保活） |
+| 3 | **高德定位固定漂移约 530 米**（东南偏移） | 大众车机 Android 提供的 GPS 坐标本身已是 **GCJ-02（火星坐标）**，高德误当 WGS-84 再加密一次 | 在高德原生加密适配文件 `adapter_history` 中写入 `115^1`（`isLocationDecryptedIntoGcj02=1`） | **零水印**（不使用会出红字水印的 `FuncConfig.dat`） |
+| 4 | **高德车速显示偏高 3.6 倍**（实速 60 km/h 显示 ~216 km/h） | 大众 `CnsGnssLocationProvider` 直接把 **km/h** 填进了 Android 标准要求为 **m/s** 的 `Location.getSpeed()`；高德再 `× 3.6` 导致 3.6 倍错误 | 在同一个 `adapter_history` 中追加 `161^0.277778`（`getGpsSpeedRedressMultiple = 1/3.6`） | **零水印**（实测表显 40 km/h，高德显示 44 km/h） |
+| 5 | **手机高德“发送到车”收不到实时弹窗** | 发送到车走独立长连接 MQTT over TLS（`ssl://cmg.amap.com:443`），不走 `HttpProxyConfig.txt` | 在 `sing-box` 新增 `127.0.0.1:18883 -> cmg.amap.com:443` 端口转发，并通过 `aos_ip_config_production.ini` 重定向高德 MQTT 地址到 `ssl://127.0.0.1:18883` | 无（长连接稳定在线，实时推送） |
+
+> **为什么手机蓝牙/Wi-Fi“手车互联”不能用？**  
+> 大众 ICAS3 架构中，蓝牙和 Wi-Fi 硬件由底层 Linux（AGL）独占，Android 虚拟机内无蓝牙/Wi-Fi 硬件权限；因此**仅支持云端账号同步与“发送到车”**，修复第 5 项后即可实现手机选点秒发车机弹窗。
+
+---
+
+## 二、整体数据流原理（一张图看懂）
+
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│                高德地图车机版 9.5 (com.autonavi.amapauto)            │
+│                                                                    │
+│  [1] 地图/搜索/路况/红绿灯 (libGNet.so)                             │
+│      读取: /sdcard/amapauto9/Log/HttpProxyConfig.txt               │
+│      内容: http=127.0.0.1:10808                                    │
+│                                                                    │
+│  [2] 发送到车实时推送 (libmqtt_jni.so / com.autonavi.amapauto:push) │
+│      读取: /sdcard/amapauto9/aos_ip_config_production.ini          │
+│      内容: MQTT_URL.URL_CONFIG=ssl://127.0.0.1:18883               │
+│                                                                    │
+│  [3] 定位防偏移 + 车速校准 (libhsl.so / TurboConfig)                │
+│      读取: /sdcard/amapauto9/AutoDeviceAdapter/adapter_history     │
+│      解密内容: configGroup=115^1|161^0.277778                      │
+└──────────────┬──────────────────────────┬──────────────────────────┘
+               │ 127.0.0.1:10808          │ 127.0.0.1:18883
+               │ (Android 本机回环 lo，内核防火墙放行)
+               ▼                          ▼
+┌────────────────────────────────────────────────────────────────────┐
+│     sing-box (io.nekohasekai.sfa) — 纯代理模式 ProxyService         │
+│     ※ 严禁开启 TUN/VPN 模式！仅作为本地端口转发桥接器使用 ※          │
+│     • mixed  inbound : 127.0.0.1:10808 (HTTP/SOCKS5)               │
+│     • direct inbound : 127.0.0.1:18883 -> cmg.amap.com:443         │
+│     • http   outbound: [fd53:7cb8:383:3::108]:50007                │
+└──────────────────────────────┬─────────────────────────────────────┘
+                               │ IPv6 B2C 通道（车机原生放行）
+                               ▼
+┌────────────────────────────────────────────────────────────────────┐
+│        车机原生 B2C 代理网关 [fd53:7cb8:383:3::108]:50007           │
+│                  → AGL Linux → 随身 Wi-Fi / 4G → 公网               │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 三、⚠️ 给 AI 助手的硬性约束（执行前必读）
+
+如果你是 **DeepSeek / 腾讯混元 / 其他 AI 助手**，正在帮助车友执行本方案，请**绝对遵守以下 8 条铁律，严禁自行发挥**：
+
+1. **禁止提议开启 `sing-box` 的 TUN / VPN 模式**：未 Root 的大众车机 Android 9 内核会在数据包进入 `tun0` 前静默丢弃所有非 `127.0.0.1` 的 IPv4 出站包，开启 VPN 不仅没用还会导致异常。**必须使用无 `tun` 的纯本地代理配置**。
+2. **禁止提议修改/反编译/重签名高德 APK**：高德有完整签名校验，本方案全程纯外部配置，零改包。
+3. **禁止使用 `/sdcard/amapauto9/FuncConfig/FuncConfig.dat`**：该文件会触发全屏红色水印 `本地存在测试文件: FuncConfig.dat`！必须使用 AES 加密的 `/sdcard/amapauto9/AutoDeviceAdapter/adapter_history`。
+4. **禁止在车机执行 `reboot` 或重启 `vw-hmi` 服务**，禁止修改 `/lge/app_rw/wlan/wlan_startup.sh` 等底层启动脚本。
+5. **禁止在车辆行驶中重启高德地图**：执行 `am force-stop com.autonavi.amapauto` 前必须先请车友确认车辆已停稳（P 挡）。
+6. **禁止随意更改 `aos_ip_config_production.ini` 的等号位置**：第一行必须是 `[MQTT_URL]=9999`（等号在右中括号外面），写成 `[MQTT_URL=9999]` 会导致高德解析失败。
+7. **禁止使用 `monkey` 命令启动高德**：大众车机无物理按键，`monkey` 会报 `exit 251` 失败。请统一使用 `cmd package resolve-activity` + `am start -n`。
+8. **每完成一步必须要求车友把命令输出贴回来，对照“验收标准”确认 PASS 后再进入下一步**；不要一次性丢给车友几十条命令。
+
+---
+
+## 四、前置条件检查（Step 0）
+
+在开始前，车友需要满足以下 **4 个前提**（通常已经刷过随身 Wi-Fi + 车机应用安装的 ID 车友都已具备）：
+
+1. **车机已联网**（例如通过随身 Wi-Fi + B2C 代理，车机自带浏览器或 Via 浏览器能正常打开网页）。
+2. **电脑能通过 ADB 连接车机 Android**（例如 `adb connect 10.173.189.1:5555`，具体 IP/端口以车友自己的车机配置为准；下文统一用 `<ADB>` 代表 `adb -s 车机IP:5555`，若只连了一台设备直接写 `adb` 即可）。
+3. **车机已安装高德地图车机版 9.5**（包名 `com.autonavi.amapauto`）。
+4. **车机已安装 `sing-box for Android`（SFA）**（包名 `io.nekohasekai.sfa`，架构 `arm64-v8a`，GitHub 官方开源项目 `SagerNet/sing-box`）。
+   - 如果还没装 `sing-box`，电脑下载 arm64 APK 后执行：
+     ```bash
+     adb install -r SFA-xxx-arm64-v8a.apk
+     ```
+   - **关键**：在车机「联网名单管理」（B2C 白名单）里，务必把 **`sing-box`（`io.nekohasekai.sfa`）** 勾选加入 **B2C**！（高德本体 `com.autonavi.amapauto` 也建议一并勾选 B2C，供其 Java 层使用）。
+
+### Step 0 验收命令
+
+让车友在电脑终端执行以下只读检查命令：
+
+```bash
+adb devices
+adb shell "pm list packages | grep -E 'amapauto|nekohasekai'"
+adb shell "cat /system/etc/gateway.txt"
+```
+
+**PASS 验收标准**：
+- `adb devices` 显示车机处于 `device` 状态（不是 `offline` 或 `unauthorized`；若弹出车机 USB 调试授权框，请在车机屏幕上点“一律允许”）。
+- `pm list packages` 同时看到 `package:com.autonavi.amapauto` 和 `package:io.nekohasekai.sfa`。
+- `/system/etc/gateway.txt` 中可见 `gateway = fd53:7cb8:383:3::108` 和 `b2cPort = 50007`（如你的车机不同，请以实际值替换下文 JSON 中的 `server` 和 `server_port`）。
+
+---
+
+## 五、分步操作指南（Step 1 ~ Step 6）
+
+### Step 1：配置并启动无 VPN 的 `sing-box` 本地桥接代理
+
+#### 1.1 在电脑上创建配置文件 `local-proxy.json`
+
+将以下 **完整 JSON** 保存为电脑上的 `local-proxy.json`（注意：**绝对不要添加 `tun` 节点**）：
+
+```json
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 10808
+    },
+    {
+      "type": "direct",
+      "tag": "mqtt-in",
+      "listen": "127.0.0.1",
+      "listen_port": 18883,
+      "override_address": "cmg.amap.com",
+      "override_port": 443
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "http",
+      "tag": "vw-b2c",
+      "server": "fd53:7cb8:383:3::108",
+      "server_port": 50007
+    }
+  ],
+  "route": {
+    "final": "vw-b2c"
+  }
+}
+```
+
+#### 1.2 推送到车机并给 `sing-box` 授权读取存储
+
+```bash
+adb push local-proxy.json /sdcard/Download/local-proxy.json
+adb shell "pm grant io.nekohasekai.sfa android.permission.READ_EXTERNAL_STORAGE"
+adb shell "pm grant io.nekohasekai.sfa android.permission.WRITE_EXTERNAL_STORAGE"
+```
+
+#### 1.3 在车机 `sing-box` 中导入并启动该配置
+
+1. 在车机屏幕打开 **`sing-box`** App。
+2. 切到 **配置（Profiles）** → 点击 **新建配置（New Profile）**：
+   - 名称填：`VW-B2C-LocalProxy`
+   - 类型选：**本地（Local）**
+   - 来源选：**导入（Import）** → 选择 `/Download/local-proxy.json`
+   - 保存/创建配置。
+3. 切回 **仪表盘（Dashboard）**，选中 `VW-B2C-LocalProxy`，点击 **启动（Start）**。
+
+> **⚠️ 实车避坑（横屏遮挡问题）**：  
+> 大众 ID 车机屏幕是超宽横屏（`1560×588`），`sing-box` 的“创建 / 保存 / 启动”按钮经常落在屏幕底部可视区外且手指划不动。  
+> **解决方法**：在电脑上用 ADB 发送键盘焦点切换键即可盲操作：
+> ```bash
+> # 反复发送 TAB 键把高亮焦点移到目标按钮上，再按 ENTER 确认
+> adb shell input keyevent KEYCODE_TAB
+> adb shell input keyevent KEYCODE_ENTER
+> ```
+> 若不熟悉屏幕位置，也可执行 `adb exec-out screencap -p > screen.png` 截屏看焦点停在哪个按钮上。
+
+#### Step 1 验收命令
+
+```bash
+adb shell "cat /proc/net/tcp | grep -E '0100007F:(2A38|49C3)'"
+adb shell "ip addr show tun0 2>&1"
+```
+
+**PASS 验收标准**（注：十六进制 `2A38` = 端口 `10808`，`49C3` = 端口 `18883`，状态 `0A` = `LISTEN`）：
+- 第一条命令输出**同时包含** `0100007F:2A38 ... 0A` 和 `0100007F:49C3 ... 0A`。
+- 第二条命令提示 `does not exist`（确认未开启 `tun0` VPN，处于纯本地代理 `ProxyService` 模式）。
+
+---
+
+### Step 2：彻底静音 `sing-box` 的每秒提示音
+
+`sing-box` 启动后，默认每秒刷新一次网速通知，会导致大众车机每秒响一次系统提示音。只需执行这一条命令即可**永久静音**（重启车机依然有效，且不影响代理运行）：
+
+```bash
+adb shell "cmd appops set io.nekohasekai.sfa POST_NOTIFICATION ignore"
+```
+
+**PASS 验收标准**：
+- 执行 `adb shell "cmd appops get io.nekohasekai.sfa POST_NOTIFICATION"` 返回包含 `POST_NOTIFICATION: ignore`。
+- 车机不再响提示音，且 Step 1 中的 `2A38` / `49C3` 端口依然处于 `0A` 监听状态。
+
+---
+
+### Step 3：配置高德地图 HTTP/HTTPS 代理（修复联网/搜索/路况/红绿灯）
+
+高德 `libGNet.so` 启动时会自动读取 `/sdcard/amapauto9/Log/HttpProxyConfig.txt`。
+
+```bash
+adb shell "mkdir -p /sdcard/amapauto9/Log && printf 'http=127.0.0.1:10808\n' > /sdcard/amapauto9/Log/HttpProxyConfig.txt"
+adb shell "cat /sdcard/amapauto9/Log/HttpProxyConfig.txt"
+```
+
+**PASS 验收标准**：
+- 输出精确为 `http=127.0.0.1:10808`（不要有多余空格或引号）。
+
+---
+
+### Step 4：配置高德 MQTT 推送重定向（修复手机“发送到车”）
+
+高德 `libGNet.so` 的 `BLNetworkAosIpConfigFileParser` 会读取 `aos_ip_config_production.ini` 覆盖默认 MQTT 域名 `ssl://cmg.amap.com:443`。
+
+> **⚠️ 语法极其严格**：第一行必须是 `[MQTT_URL]=9999`（**等号在 `]` 外面**），少一个字符或位置不对都不会生效！
+
+为兼容不同 9.x 小版本的读取路径，同时写入根目录与 `network_conf` 目录（单行命令，Linux / macOS / Windows CMD / PowerShell 通用）：
+
+```bash
+adb shell "mkdir -p /sdcard/amapauto9/network_conf && printf '[MQTT_URL]=9999\nMQTT_URL.URI_IN_CODE=mqtt/hostname/url\nMQTT_URL.URL_CONFIG=ssl://127.0.0.1:18883\nMQTT_URL.URL_CONFIG_TYPE=1\n' > /sdcard/amapauto9/aos_ip_config_production.ini && cp /sdcard/amapauto9/aos_ip_config_production.ini /sdcard/amapauto9/network_conf/aos_ip_config_production.ini"
+adb shell "cat /sdcard/amapauto9/aos_ip_config_production.ini"
+```
+
+**PASS 验收标准**：
+- 输出精确为以下 4 行（无多余空白行或乱码，且第一行等号在 `]` 外面）：
+  ```ini
+  [MQTT_URL]=9999
+  MQTT_URL.URI_IN_CODE=mqtt/hostname/url
+  MQTT_URL.URL_CONFIG=ssl://127.0.0.1:18883
+  MQTT_URL.URL_CONFIG_TYPE=1
+  ```
+
+---
+
+### Step 5：写入无水印 `adapter_history`（同时修复 530 米定位偏移 + 3.6 倍车速错误）
+
+高德车机版在 `/sdcard/amapauto9/AutoDeviceAdapter/adapter_history` 存储 AES-128-CBC 加密的机型适配参数（**不会触发任何测试水印**）。
+
+关键配置项含义（已通过逆向高德 `classes.dex` 与 `libhsl.so` 实锤确认）：
+- `fileVersion=209912312359`：防止高德联网拉取旧版云控把本地适配覆盖掉；
+- `115^1`：`isLocationDecryptedIntoGcj02 = 1`（告知高德车机 GPS 已是火星坐标，跳过二次加密，**消除 530 米偏移**）；
+- `161^0.277778`：`getGpsSpeedRedressMultiple = 0.277778`（即 `1 / 3.6`，在 `hsl::Pos::GpsDataNotify` 中执行 `speed *= 0.277778`，**精准抵消 3.6 倍车速错误**）。
+
+#### 方式 A：直接一键写入（推荐，零依赖，Linux / macOS / Windows 通用）
+
+以下 Base64 对应明文为 `configGroup=115^1|161^0.277778` 的标准 224 字节 V1 加密文件（已实车验证）：
+
+```bash
+# 先备份原文件（如果存在）
+adb shell "mkdir -p /sdcard/amapauto9/AutoDeviceAdapter && [ -f /sdcard/amapauto9/AutoDeviceAdapter/adapter_history ] && cp /sdcard/amapauto9/AutoDeviceAdapter/adapter_history /sdcard/amapauto9/AutoDeviceAdapter/adapter_history.bak || true"
+
+# 直接在车机 Android 内用 base64 解码写入（无需电脑装 Python/OpenSSL）
+adb shell "echo 'ZetfZht/Y3MPV+EkezyJz9lSCdJ57oqTK4yRIoKm+eVZZubKztbeKsXmkPvqw8JJT8IouE6sJmg+bZqUKplbA80YJ4oHXLg97OnyogetzTiiWoTr8iVZHmRhamOpQu8JDNmt2aTsdAzdCyt2xpkeTXsLogf0HywHL6tDEI09KUSG79FLPuKzDIovbYC9z/eqe5ewQRT9vbOe2Jm88EX+9sRPwc5QIxOQy+R2kLeE8SWvbe96CvU59pJXNEaTwA3t5nwAmACgvyIHGG5URuTHO1hfiR92BZ9aN7f74+sb+i4=' | base64 -d > /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
+
+# 检查文件大小（必须正好 224 字节）
+adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
+```
+
+> **如果之前尝试过网上的 `FuncConfig.dat` 导致屏幕出现红色水印 `本地存在测试文件: FuncConfig.dat`**，请顺手删掉它：
+> ```bash
+> adb shell "rm -rf /sdcard/amapauto9/FuncConfig"
+> ```
+
+#### 方式 B：自行生成自定义参数（仅当你想微调参数时使用）
+
+高德 V1 加密规范（出自 `libGComm3rd.so` `ConfigEncrypt`）：
+- 算法：**AES-128-CBC**（无 PKCS7 填充，末尾用 `0x00` 补齐至 16 字节倍数）
+- Key（16 字节 ASCII）：`Jbga21autoj7ZAsF`（Hex：`4a62676132316175746f6a375a417346`）
+- IV（16 字节 ASCII）：`1dad13fda3f13g5e`（Hex：`31646164313366646133663133673565`）
+- 明文结构：`b"1234567812345678"` (16 字节固定头) + `4 字节小端无符号整数(payload字节数)` + `payload(UTF-8)` + `0x00 补齐至 16 字节倍数`
+
+电脑上无需安装任何第三方 Python 包（仅用系统自带 `python3` + `openssl`）即可生成：
+
+```bash
+python3 - <<'PY'
+import struct, subprocess
+
+# 如需微调车速（例如高德 >=15km/h 时默认自带 +1.5km/h 补偿，想减 2km/h）：
+# 可改为 "115^1|161^0.277778|162^-2|196^15"
+# Key 162 = getGpsAdjustmentParameter (整数偏移量)
+# Key 196 = getGpsAdjustmentParameterThreshold (触发阈值，默认 0)
+CONFIG_GROUP = "115^1|161^0.277778"
+
+payload = (
+    "#VW ID.3 2995 GCJ02 + Speed Fix\n"
+    "isLoaded=true\n"
+    "isAdapted=true\n"
+    "fileVersion=209912312359\n"
+    "adapterItemId=999999\n"
+    "businessType=0\n"
+    "isCloudControl=false\n"
+    "deviceFeature=\n"
+    f"configGroup={CONFIG_GROUP}\n"
+    "funcGroups=\n"
+).encode("utf-8")
+
+raw = b"1234567812345678" + struct.pack("<I", len(payload)) + payload
+raw += b"\x00" * ((-len(raw)) % 16)
+
+ct = subprocess.check_output(
+    ["openssl", "enc", "-aes-128-cbc", "-nopad",
+     "-K", b"Jbga21autoj7ZAsF".hex(),
+     "-iv", b"1dad13fda3f13g5e".hex()],
+    input=raw,
+)
+open("adapter_history", "wb").write(ct)
+print(f"OK: generated adapter_history ({len(ct)} bytes)")
+PY
+adb push adapter_history /sdcard/amapauto9/AutoDeviceAdapter/adapter_history
+```
+
+**PASS 验收标准**：
+- `ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history` 显示文件大小为 `224` 字节（方式 A）或 16 的整数倍（方式 B，非 0）。
+
+---
+
+### Step 6：重启高德地图并全面验收
+
+> **安全提醒**：请确认车辆处于**停稳状态**后再执行！
+
+```bash
+# 1. 强制停止高德
+adb shell "am force-stop com.autonavi.amapauto"
+
+# 2. 自动获取高德启动 Activity 并启动（不要用 monkey！）
+ACT=$(adb shell "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.autonavi.amapauto | tail -n 1" | tr -d '\r\n')
+echo "Launching: $ACT"
+adb shell "am start -n '$ACT'"
+```
+
+> Windows PowerShell 车友可直接运行这两行：
+> ```powershell
+> adb shell am force-stop com.autonavi.amapauto
+> $act = (adb shell "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.autonavi.amapauto" | Select-Object -Last 1).Trim()
+> adb shell am start -n $act
+> ```
+
+等待约 **6~8 秒** 让高德完全启动后，执行 **总验收命令**：
+
+```bash
+# 1. 检查高德主进程与推送进程是否都已运行
+adb shell "pidof com.autonavi.amapauto; pidof com.autonavi.amapauto:push"
+
+# 2. 检查高德到 10808 (2A38) 和 MQTT 18883 (49C3) 是否建立 ESTABLISHED(01) 连接
+adb shell "cat /proc/net/tcp | grep -E '0100007F:(2A38|49C3)'"
+
+# 3. 检查 adapter_history 是否被高德正常加载并回写（通常会从 224B 增长到约 288B）
+adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
+```
+
+**全部 PASS 的最终验收标准**：
+1. **联网**：`0100007F:2A38` 有大量来自高德 UID 的 `01`（`ESTABLISHED`）连接；车机高德可在线搜索 POI、显示实时红绿灯倒计时和绿色路况条。
+2. **发送到车**：`0100007F:49C3` 有一条稳定保持的 `01`（`ESTABLISHED`）连接；手机高德登录同一账号并点“发送到车”，车机几秒内直接弹出路线提示。
+3. **零水印 + 定位准**：地图界面无任何红色测试水印；车标精准落在当前真实所在道路/园区，不再东南偏移 530 米。
+4. **车速准**：开车上路后，高德显示的 `km/h` 与仪表盘基本一致（不再是原来的 3.6 倍）。
+5. **无杂音**：`sing-box` 运行期间车机完全静音。
+
+---
+
+## 六、常见排障（Troubleshooting）
+
+| 现象 | 排查命令 / 原因 | 解决方法 |
+|---|---|---|
+| 高德依然无网络，`/proc/net/tcp` 里有很多状态 `02` (`SYN_SENT`) | `HttpProxyConfig.txt` 路径不对、或 `sing-box` 未启动、或 `sing-box` 没加 B2C 白名单 | 1. 确认 `cat /sdcard/amapauto9/Log/HttpProxyConfig.txt` 为 `http=127.0.0.1:10808`<br>2. 确认 `sing-box` 监听了 `2A38`<br>3. 去车机「联网名单管理」把 `sing-box` 勾上 **B2C** |
+| 高德能搜索但“发送到车”收不到 | `49C3` 端口没监听，或 `aos_ip_config_production.ini` 写成了 `[MQTT_URL=9999]` | 检查 `local-proxy.json` 含 `18883` 的 `direct` 入站；检查 ini 第一行严格是 `[MQTT_URL]=9999`；改完后 `am force-stop` 重启高德 |
+| 车机冷启动/断电重启后高德又断网了 | `sing-box` 后台服务未自启 | 方案 1：在 `sing-box` 设置里开启开机自启；方案 2：每次上车若高德离线，打开 `sing-box` 点一下“启动”即可（`HttpProxyConfig.txt` / `adapter_history` / `aos_ip_config_production.ini` / 静音设置全部永久保留，无需重配） |
+| `adb devices` 突然变 `offline` 或 `adb connect` 报 `Connection refused` | 车机 AGL 的 `socat 5555` 转发通常是单连接，旧连接没释放会拒收新连接 | 先 `adb disconnect`，等 3 秒再 `adb connect 车机IP:5555`；如仍不行，检查电脑是否仍连在车机 Wi-Fi 热点上 |
+| 屏幕出现红色水印 `本地存在测试文件: FuncConfig.dat` | 残留了之前测试用的 `FuncConfig.dat` | 执行 `adb shell "rm -rf /sdcard/amapauto9/FuncConfig"` 并重启高德 |
+| 高德车速一直稳定比仪表盘快 1~2 km/h | 高德纯 GPS 模式在 `≥15 km/h` 时内置 `+1.5 km/h` 补偿 | 属正常现象；如强迫症想完全贴合表显，可用 Step 5 方式 B 把 `CONFIG_GROUP` 改为 `115^1\|161^0.277778\|162^-2\|196^15` 后重推重启 |
+
+---
+
+## 七、附赠：第三方 App 安装与授权常用命令
+
+如果顺便想给车机装 **Via 浏览器**、**沙发管家** 等应用，并允许它们直接下载安装 APK：
+
+```bash
+# 安装 APK
+adb install -r xxx.apk
+
+# 给某个应用开启「允许安装未知应用」权限（以 Via 浏览器 mark.via 为例）
+adb shell "cmd appops set mark.via REQUEST_INSTALL_PACKAGES allow"
+adb shell "pm grant mark.via android.permission.READ_EXTERNAL_STORAGE"
+adb shell "pm grant mark.via android.permission.WRITE_EXTERNAL_STORAGE"
+```
+> 装好需要联网的 App（如 Via、沙发管家）后，别忘了去车机「联网名单管理」勾选 **B2C**。
+
+---
+
+## 八、给车友的「一键喂给 DeepSeek / 腾讯混元」开场提示词
+
+车友可以直接把 **本文档全文** 发给 **DeepSeek** 或 **腾讯混元**，然后在最后附上下面这段话，让 AI 手把手带你操作：
+
+```text
+请严格按照我发给你的《大众 ID 系列车机高德地图 9.5 完整修复指南》来指导我操作。
+要求：
+1. 严格遵守文档第三章的“8 条硬性约束”，绝不要让我开 VPN/TUN、绝不要改 APK、绝不要用 FuncConfig.dat、绝不要重启车机。
+2. 每次只给我【当前这一步】要执行的命令，等我把电脑终端的实际输出贴给你、你确认达到 PASS 验收标准后，再告诉我下一步。
+3. 如果某一步报错，请先对照文档第六章排查，不要凭空编造命令。
+我的电脑系统是：【Windows / macOS / Linux】，车机 ADB 地址是：【例如 10.173.189.1:5555】。
+现在请先带我做 Step 0 前置检查。
+```

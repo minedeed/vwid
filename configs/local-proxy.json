@@ -1,0 +1,33 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 10808
+    },
+    {
+      "type": "direct",
+      "tag": "mqtt-in",
+      "listen": "127.0.0.1",
+      "listen_port": 18883,
+      "override_address": "cmg.amap.com",
+      "override_port": 443
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "http",
+      "tag": "vw-b2c",
+      "server": "fd53:7cb8:383:3::108",
+      "server_port": 50007
+    }
+  ],
+  "route": {
+    "final": "vw-b2c"
+  }
+}
