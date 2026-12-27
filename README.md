@@ -10,12 +10,15 @@
 
 | 文件 | 用途 |
 |---|---|
-| [`README.md`](README.md) | 完整修复指南与 AI 执行手册（含一键引导提示词） |
+| [`README.md`](README.md) | **第一部分**：高德 9.5 联网 / 静音 / 530m 纠偏 / 3.6× 车速修正 / 发送到车（完整手册 + AI 提示词） |
+| [`CLUSTER-AND-IDLIGHT.md`](CLUSTER-AND-IDLIGHT.md) | **第二部分**：高德 9.5 联动大众 **5.3" 仪表盘导航箭头 + ID.Light 氛围灯带**（完整教程 + AI 提示词） |
 | [`configs/local-proxy.json`](configs/local-proxy.json) | `sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
 | [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |
 | [`configs/aos_ip_config_production.ini`](configs/aos_ip_config_production.ini) | 高德 MQTT 发送到车重定向配置（`[MQTT_URL]=9999`） |
 | [`configs/adapter_history`](configs/adapter_history) | 预生成的 224 字节无水印加密适配文件（`115^1\|161^0.277778`） |
 | [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，可自定义 `115/161/162/196`） |
+| [`cluster-bridge/android/`](cluster-bridge/android/) | Android 端高德广播桥接源码 + 预编译 `AmapClusterBridge.apk`（17 KB，无 Root） |
+| [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 
 ---
 
