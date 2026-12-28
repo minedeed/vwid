@@ -12,6 +12,8 @@
 |---|---|
 | [`README.md`](README.md) | **第一部分**：高德 9.5 联网（**推荐免 `sing-box` 方案** / 备选 `sing-box`）/ 静音 / 530m 纠偏 / 3.6× 车速修正 / 发送到车（完整手册 + AI 提示词） |
 | [`CLUSTER-AND-IDLIGHT.md`](CLUSTER-AND-IDLIGHT.md) | **第二部分**：高德 9.5 联动大众 **5.3" 仪表盘导航箭头 + ID.Light 氛围灯带**（完整教程 + AI 提示词） |
+| [`SODA-MUSIC.md`](SODA-MUSIC.md) | **第三部分**：**汽水音乐车机版（`com.luna.music.car`）零 Root 联网播放 + 扫码登录修复方案**（应用内 `127.0.0.1` 回环中继 + 证书指纹还原） |
+| [`soda-music/`](soda-music/) | **汽水音乐补丁源码、构建脚本与成品 APK**：`soda-music-vw-relay.apk` + `LocalMediaRelay.java` + `SignatureSpoof.java` + `build.sh` |
 | [`cluster-bridge/android/`](cluster-bridge/android/) | **核心二合一 APK**：`AmapClusterBridge.apk`（v1.1.1，仅 21 KB，无 Root），同时提供 **免 `sing-box` 本地代理桥（`10808` + `18883`）** + **高德广播转发（`39003`）** |
 | [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 | [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |

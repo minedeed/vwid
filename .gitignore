@@ -1,5 +1,7 @@
 # Build artifacts and signing outputs
 cluster-bridge/android/build/
+soda-music/.build/
+soda-music/orig-soda.apk
 *.idsig
 *.keystore
 *.jks
