@@ -16,11 +16,23 @@ public class MainActivity extends Activity {
         public void run() {
             if (mStatus != null) {
                 mStatus.setText(
-                    "高德仪表 & ID.Light 桥接服务\n\n"
-                    + "监听端口: [::]:" + BridgeService.PORT + "\n"
-                    + "已接收高德事件: " + BridgeService.sEventCount.get() + "\n"
-                    + "最新状态: " + BridgeService.sLastSummary + "\n\n"
-                    + "本界面可直接返回后台，导航时自动联动。"
+                    "高德仪表联动 & 极简网络桥 (v1.1.0)\n\n"
+                    + "【仪表 / ID.Light 桥接】\n"
+                    + "  监听端口: [::]:" + BridgeService.PORT + "\n"
+                    + "  已收高德事件: " + BridgeService.sEventCount.get() + "\n"
+                    + "  最新状态: " + BridgeService.sLastSummary + "\n\n"
+                    + "【高德极简网络代理 (免 sing-box)】\n"
+                    + "  HTTP代理 127.0.0.1:" + LocalProxyRelay.HTTP_PROXY_PORT
+                    + " [" + (LocalProxyRelay.sHttpListening ? "运行中" : "未就绪") + "]"
+                    + " 活跃:" + LocalProxyRelay.sHttpConnActive.get()
+                    + " / 累计:" + LocalProxyRelay.sHttpConnTotal.get() + "\n"
+                    + "  发送隧道 127.0.0.1:" + LocalProxyRelay.MQTT_TUNNEL_PORT
+                    + " [" + (LocalProxyRelay.sMqttListening ? "运行中" : "未就绪") + "]"
+                    + " 活跃:" + LocalProxyRelay.sMqttConnActive.get()
+                    + " / 累计:" + LocalProxyRelay.sMqttConnTotal.get() + "\n"
+                    + "  上游错误: " + LocalProxyRelay.sUpstreamErrors.get()
+                    + " (" + LocalProxyRelay.sLastError + ")\n\n"
+                    + "本界面可直接返回后台，开机自动运行。"
                 );
             }
             mHandler.postDelayed(this, 1000);

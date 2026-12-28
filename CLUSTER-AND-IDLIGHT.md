@@ -1,6 +1,8 @@
 # 高德地图车机版 9.5 联动大众 ID 5.3" 仪表盘导航箭头 + ID.Light 灯光指南
 
-> **零 Root（Android）· 零改高德 APK · 零改防火墙 · 零改 `smartlight-agl` · 一箭双雕**
+> **零 Root（Android）· 零改高德 APK · 零改防火墙 · 零改 `smartlight-agl` · 二合一免 `sing-box` · 一箭三雕**
+>
+> **v1.1.1 更新亮点**：`AmapClusterBridge.apk`（仅 21 KB）现已内置极简高德本地代理中继（`LocalProxyRelay`：`127.0.0.1:10808` HTTP/HTTPS + `127.0.0.1:18883` MQTT 发送到车 → `[fd53:7cb8:383:3::108]:50007`），**装这一个 21 KB 小工具即可同时搞定“免 `sing-box` 高德联网 + 5.3" 仪表盘箭头 + ID.Light 氛围灯带”！**
 >
 > 本文档同样支持直接喂给 **DeepSeek / 腾讯混元 / ChatGPT / Claude** 等 AI 助手，按步骤手把手部署与验收。
 
@@ -15,13 +17,15 @@
 本方案将高德车机版 9.5 原生标准广播协议 `AUTONAVI_STANDARD_BROADCAST_SEND` 桥接到 `spi-service`，实现一箭双雕：
 
 ```text
-[Android 端（无需 Root，无需加 B2C 白名单，不依赖 sing-box）]
+[Android 端（无需 Root，v1.1.1 二合一，不依赖 sing-box）]
   高德地图车机版 9.5 (com.autonavi.amapauto)
-       │ 原生标准广播 AUTONAVI_STANDARD_BROADCAST_SEND
-       │ (KEY_TYPE=10001 转向/距离/路名，KEY_TYPE=10019 导航启停)
+       │ ① 原生标准广播 AUTONAVI_STANDARD_BROADCAST_SEND
+       │    (KEY_TYPE=10001 转向/距离/路名，KEY_TYPE=10019 导航启停)
+       │ ② (可选免 sing-box) HTTP 代理 127.0.0.1:10808 + MQTT 127.0.0.1:18883
        ▼
-  AmapClusterBridge.apk (com.vwid.amapbridge，仅 17 KB，通知已静音)
-       │ 监听车机原生放行的 IPv6 端口 [::]:39003（NDJSON 实时流）
+  AmapClusterBridge.apk (com.vwid.amapbridge，v1.1.1 仅 21 KB，通知已静音)
+       ├──► 监听车机原生放行的 IPv6 端口 [::]:39003（仪表盘/灯光 NDJSON 实时流）
+       └──► (加 B2C 白名单后) 转发 10808/18883 → [fd53:7cb8:383:3::108]:50007
        ▼
 [AGL Linux 端（root）]
   amap-cluster-bridge.py (systemd 常驻守护进程)
@@ -94,9 +98,13 @@ git clone https://github.com/minedeed/vwid.git
 cd vwid
 ```
 
-### Step 1：安装并启动 Android 端轻量转发器（`AmapClusterBridge.apk`）
+### Step 1：安装并启动 Android 端二合一轻量桥接器（`AmapClusterBridge.apk` v1.1.1）
 
-> 源码在 [`cluster-bridge/android/`](cluster-bridge/android/)，可自行用 `build.sh` 重新编译，也可直接安装仓库内置已签名的 `AmapClusterBridge.apk`（17 KB）。
+> 源码在 [`cluster-bridge/android/`](cluster-bridge/android/)，可自行用 `build.sh` 重新编译，也可直接安装仓库内置已签名的 `AmapClusterBridge.apk`（v1.1.1，仅 21 KB）。
+>
+> **关于免 `sing-box` 联网**：
+> - 如仅用于仪表盘 + ID.Light 联动，**无需**将 `com.vwid.amapbridge` 加入 B2C 白名单；
+> - 如希望同时替代 `sing-box` 给高德 9.5 提供联网与“发送到车”，请先停掉 `sing-box`，把 **`com.vwid.amapbridge`** 加入车机「联网名单管理」的 **B2C** 白名单，再按 [`README.md`](README.md) 的 Step 3~5 写入高德配置文件即可。
 
 ```bash
 # 1. 安装 APK
@@ -114,12 +122,14 @@ sleep 2
 
 ```bash
 adb shell "cat /proc/net/tcp6 | grep 985B"
+adb shell "cat /proc/net/tcp | grep -E '0100007F:(2A38|49C3)'"
 adb shell "dumpsys package com.vwid.amapbridge | grep -E 'stopped=|userId='"
 ```
 
-**PASS 验收标准**（注：十六进制 `985B` = 端口 `39003`，`0A` = `LISTEN`）：
-- 第一条命令输出包含 `:985B ... 0A`。
-- 第二条命令显示 `stopped=false`（此后重启车机，高德一发广播或收到开机广播就会自动唤醒，无需再手动打开该 App）。
+**PASS 验收标准**（注：十六进制 `985B` = `39003`，`2A38` = `10808`，`49C3` = `18883`，`0A` = `LISTEN`）：
+- 第一条命令输出包含 `:985B ... 0A`（仪表/灯光桥接就绪）。
+- 第二条命令输出同时包含 `0100007F:2A38 ... 0A` 和 `0100007F:49C3 ... 0A`（免 `sing-box` 本地代理桥就绪；若仍开着 `sing-box` 则由 `sing-box` 占用这两个端口）。
+- 第三条命令显示 `stopped=false`（此后重启车机，高德一发广播或收到开机广播就会自动唤醒，无需再手动打开该 App）。
 
 ---
 

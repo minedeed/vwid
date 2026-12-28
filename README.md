@@ -1,6 +1,6 @@
 # 大众 ID 系列车机（ICAS3 / 2995）高德地图车机版 9.5 完整修复指南
 
-> **零 Root · 零改包 · 零水印 · 不开 VPN · 随身 Wi-Fi / B2C 通用**
+> **零 Root · 零改包 · 零水印 · 不开 VPN · 免 `sing-box`（仅 21 KB 二合一）· 随身 Wi-Fi / B2C 通用**
 >
 > 本文档面向 **两类读者** 编写：
 > 1. **大众 ID 车友**（ID.3 / ID.4 / ID.6 等 MEB 平台 ICAS3 车机，Android 9 未 Root，已折腾好随身 Wi-Fi + B2C 联网与 ADB）；
@@ -10,15 +10,15 @@
 
 | 文件 | 用途 |
 |---|---|
-| [`README.md`](README.md) | **第一部分**：高德 9.5 联网 / 静音 / 530m 纠偏 / 3.6× 车速修正 / 发送到车（完整手册 + AI 提示词） |
+| [`README.md`](README.md) | **第一部分**：高德 9.5 联网（**推荐免 `sing-box` 方案** / 备选 `sing-box`）/ 静音 / 530m 纠偏 / 3.6× 车速修正 / 发送到车（完整手册 + AI 提示词） |
 | [`CLUSTER-AND-IDLIGHT.md`](CLUSTER-AND-IDLIGHT.md) | **第二部分**：高德 9.5 联动大众 **5.3" 仪表盘导航箭头 + ID.Light 氛围灯带**（完整教程 + AI 提示词） |
-| [`configs/local-proxy.json`](configs/local-proxy.json) | `sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
+| [`cluster-bridge/android/`](cluster-bridge/android/) | **核心二合一 APK**：`AmapClusterBridge.apk`（v1.1.1，仅 21 KB，无 Root），同时提供 **免 `sing-box` 本地代理桥（`10808` + `18883`）** + **高德广播转发（`39003`）** |
+| [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 | [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |
 | [`configs/aos_ip_config_production.ini`](configs/aos_ip_config_production.ini) | 高德 MQTT 发送到车重定向配置（`[MQTT_URL]=9999`） |
 | [`configs/adapter_history`](configs/adapter_history) | 预生成的 224 字节无水印加密适配文件（`115^1\|161^0.277778`） |
+| [`configs/local-proxy.json`](configs/local-proxy.json) | （备选）`sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
 | [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，可自定义 `115/161/162/196`） |
-| [`cluster-bridge/android/`](cluster-bridge/android/) | Android 端高德广播桥接源码 + 预编译 `AmapClusterBridge.apk`（17 KB，无 Root） |
-| [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 
 ---
 
@@ -28,11 +28,11 @@
 
 | # | 问题现象 | 真实根因 | 本方案修复方式 | 副作用 |
 |---|---|---|---|---|
-| 1 | **高德已加 B2C 白名单但仍无网络**（无法搜地址、无实时路况/红绿灯） | 高德 9.5 的 C++ 网络引擎（`libGNet.so`）无视 Android 系统代理，直连公网 IPv4，被未 Root 的 Android 内核防火墙直接丢弃 | 用 `sing-box` **无 VPN 纯本地代理模式**监听 `127.0.0.1:10808`，上游转发至车机原生 IPv6 B2C 网关 `[fd53:7cb8:383:3::108]:50007`；通过 `HttpProxyConfig.txt` 让高德走 `127.0.0.1:10808` | 无（不建 `tun0`，不影响其他车机功能） |
-| 2 | **`sing-box` 启动后车机每秒“叮咚”响提示音** | `sing-box` 默认每秒刷新一次网速通知，触发大众 `CnsNotificationManagerService` 提示音 | `cmd appops set io.nekohasekai.sfa POST_NOTIFICATION ignore` | 无（重启持久生效，不影响前台保活） |
+| 1 | **高德已加 B2C 白名单但仍无网络**（无法搜地址、无实时路况/红绿灯） | 高德 9.5 的 C++ 网络引擎（`libGNet.so`）无视 Android 系统代理，直连公网 IPv4，被未 Root 的 Android 内核防火墙直接丢弃 | **推荐免 `sing-box`**：安装本仓库 21 KB 二合一 `AmapClusterBridge.apk`（内置 `LocalProxyRelay`），在 `127.0.0.1:10808` 直接中继至 `[fd53:7cb8:383:3::108]:50007`（也兼容 `sing-box` 纯本地代理）；通过 `HttpProxyConfig.txt` 让高德走 `127.0.0.1:10808` | 无（不建 `tun0`，< 1 MB 内存，开机自启） |
+| 2 | **代理前台服务触发车机提示音** | 大众 `CnsNotificationManagerService` 会对常驻前台通知（或 `sing-box` 每秒刷新网速通知）播放提示音 | `cmd appops set <包名> POST_NOTIFICATION ignore` | 无（重启持久生效，不影响前台保活） |
 | 3 | **高德定位固定漂移约 530 米**（东南偏移） | 大众车机 Android 提供的 GPS 坐标本身已是 **GCJ-02（火星坐标）**，高德误当 WGS-84 再加密一次 | 在高德原生加密适配文件 `adapter_history` 中写入 `115^1`（`isLocationDecryptedIntoGcj02=1`） | **零水印**（不使用会出红字水印的 `FuncConfig.dat`） |
 | 4 | **高德车速显示偏高 3.6 倍**（实速 60 km/h 显示 ~216 km/h） | 大众 `CnsGnssLocationProvider` 直接把 **km/h** 填进了 Android 标准要求为 **m/s** 的 `Location.getSpeed()`；高德再 `× 3.6` 导致 3.6 倍错误 | 在同一个 `adapter_history` 中追加 `161^0.277778`（`getGpsSpeedRedressMultiple = 1/3.6`） | **零水印**（实测表显 40 km/h，高德显示 44 km/h） |
-| 5 | **手机高德“发送到车”收不到实时弹窗** | 发送到车走独立长连接 MQTT over TLS（`ssl://cmg.amap.com:443`），不走 `HttpProxyConfig.txt` | 在 `sing-box` 新增 `127.0.0.1:18883 -> cmg.amap.com:443` 端口转发，并通过 `aos_ip_config_production.ini` 重定向高德 MQTT 地址到 `ssl://127.0.0.1:18883` | 无（长连接稳定在线，实时推送） |
+| 5 | **手机高德“发送到车”收不到实时弹窗** | 发送到车走独立长连接 MQTT over TLS（`ssl://cmg.amap.com:443`），不走 `HttpProxyConfig.txt` | `AmapClusterBridge`（或 `sing-box`）监听 `127.0.0.1:18883` 通过 HTTP CONNECT 隧道转发至 `cmg.amap.com:443`，并通过 `aos_ip_config_production.ini` 重定向高德 MQTT 地址到 `ssl://127.0.0.1:18883` | 无（长连接稳定在线，实时推送） |
 
 > **为什么手机蓝牙/Wi-Fi“手车互联”不能用？**  
 > 大众 ICAS3 架构中，蓝牙和 Wi-Fi 硬件由底层 Linux（AGL）独占，Android 虚拟机内无蓝牙/Wi-Fi 硬件权限；因此**仅支持云端账号同步与“发送到车”**，修复第 5 项后即可实现手机选点秒发车机弹窗。
@@ -61,11 +61,12 @@
                │ (Android 本机回环 lo，内核防火墙放行)
                ▼                          ▼
 ┌────────────────────────────────────────────────────────────────────┐
-│     sing-box (io.nekohasekai.sfa) — 纯代理模式 ProxyService         │
+│  [方案 A · 推荐免 sing-box] AmapClusterBridge.apk (21 KB, <1 MB内存)│
+│  [方案 B · 备选]           sing-box (io.nekohasekai.sfa) 纯代理模式 │
 │     ※ 严禁开启 TUN/VPN 模式！仅作为本地端口转发桥接器使用 ※          │
-│     • mixed  inbound : 127.0.0.1:10808 (HTTP/SOCKS5)               │
-│     • direct inbound : 127.0.0.1:18883 -> cmg.amap.com:443         │
-│     • http   outbound: [fd53:7cb8:383:3::108]:50007                │
+│     • HTTP/HTTPS 代理 : 127.0.0.1:10808 -> B2C 网关 :50007          │
+│     • MQTT 推送隧道   : 127.0.0.1:18883 -> CONNECT cmg.amap.com:443│
+│     • (AmapClusterBridge 顺带监听 [::]:39003 驱动仪表盘 + ID.Light) │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │ IPv6 B2C 通道（车机原生放行）
                                ▼
@@ -99,12 +100,11 @@
 1. **车机已联网**（例如通过随身 Wi-Fi + B2C 代理，车机自带浏览器或 Via 浏览器能正常打开网页）。
 2. **电脑能通过 ADB 连接车机 Android**（例如 `adb connect 10.173.189.1:5555`，具体 IP/端口以车友自己的车机配置为准；下文统一用 `<ADB>` 代表 `adb -s 车机IP:5555`，若只连了一台设备直接写 `adb` 即可）。
 3. **车机已安装高德地图车机版 9.5**（包名 `com.autonavi.amapauto`）。
-4. **车机已安装 `sing-box for Android`（SFA）**（包名 `io.nekohasekai.sfa`，架构 `arm64-v8a`，GitHub 官方开源项目 `SagerNet/sing-box`）。
-   - 如果还没装 `sing-box`，电脑下载 arm64 APK 后执行：
-     ```bash
-     adb install -r SFA-xxx-arm64-v8a.apk
-     ```
-   - **关键**：在车机「联网名单管理」（B2C 白名单）里，务必把 **`sing-box`（`io.nekohasekai.sfa`）** 勾选加入 **B2C**！（高德本体 `com.autonavi.amapauto` 也建议一并勾选 B2C，供其 Java 层使用）。
+4. **选择本地代理桥接方案（二选一，强烈推荐方案 A）**：
+   - **方案 A（推荐 · 免 `sing-box`）**：直接安装本仓库内置的 **`AmapClusterBridge.apk`（v1.1.1，仅 21 KB）**，包名 `com.vwid.amapbridge`。零配置导入、无横屏遮挡、开机自动拉起、内存占用 `< 1 MB`（替代约 250 MB 的 `sing-box`），且顺带内置仪表盘与 ID.Light 联动广播桥！
+     - **关键**：在车机「联网名单管理」（B2C 白名单）里，把 **`com.vwid.amapbridge`** 勾选加入 **B2C**（高德 `com.autonavi.amapauto` 也建议一并勾选 B2C）。
+   - **方案 B（备选 · `sing-box`）**：如果你已经装好了 `sing-box for Android`（`io.nekohasekai.sfa`），也可沿用 `sing-box` 纯本地代理模式，并将 `io.nekohasekai.sfa` 加入 **B2C** 白名单。
+   - **注意**：方案 A 和方案 B 监听相同的 `10808` / `18883` 端口，**只能二选一运行**；切换到方案 A 前请先停止/卸载 `sing-box`。
 
 ### Step 0 验收命令
 
@@ -112,20 +112,45 @@
 
 ```bash
 adb devices
-adb shell "pm list packages | grep -E 'amapauto|nekohasekai'"
+adb shell "pm list packages | grep -E 'amapauto|amapbridge|nekohasekai'"
 adb shell "cat /system/etc/gateway.txt"
 ```
 
 **PASS 验收标准**：
 - `adb devices` 显示车机处于 `device` 状态（不是 `offline` 或 `unauthorized`；若弹出车机 USB 调试授权框，请在车机屏幕上点“一律允许”）。
-- `pm list packages` 同时看到 `package:com.autonavi.amapauto` 和 `package:io.nekohasekai.sfa`。
-- `/system/etc/gateway.txt` 中可见 `gateway = fd53:7cb8:383:3::108` 和 `b2cPort = 50007`（如你的车机不同，请以实际值替换下文 JSON 中的 `server` 和 `server_port`）。
+- `pm list packages` 看到 `package:com.autonavi.amapauto`（如选方案 A 将在 Step 1 安装 `com.vwid.amapbridge`；如选方案 B 需看到 `package:io.nekohasekai.sfa`）。
+- `/system/etc/gateway.txt` 中可见 `gateway = fd53:7cb8:383:3::108` 和 `b2cPort = 50007`（如你的车机不同，方案 A 需修改 `LocalProxyRelay.java` 重新 `build.sh`，方案 B 修改 JSON 中的 `server`/`server_port`）。
 
 ---
 
 ## 五、分步操作指南（Step 1 ~ Step 6）
 
-### Step 1：配置并启动无 VPN 的 `sing-box` 本地桥接代理
+### Step 1：部署并启动本地桥接代理（二选一：推荐方案 A 免 `sing-box`）
+
+#### 方案 A（推荐 · 免 `sing-box`）：安装 21 KB 二合一 `AmapClusterBridge.apk`
+
+无需下载 250 MB 的 `sing-box`，无需导入 JSON，无需横屏盲操，开机自动运行：
+
+```bash
+# 0. 如果之前装过 sing-box，先停止它避免抢占 10808 / 18883 端口
+adb shell "am force-stop io.nekohasekai.sfa 2>/dev/null || true"
+
+# 1. 安装本仓库内置的 AmapClusterBridge.apk (v1.1.1, 21 KB)
+adb install -r cluster-bridge/android/AmapClusterBridge.apk
+
+# 2. 彻底静音通知（防止大众车机响提示音，重启持久生效）
+adb shell "cmd appops set com.vwid.amapbridge POST_NOTIFICATION ignore"
+
+# 3. 拉起一次界面解除新装 App 的 stopped 状态（同时启动 10808 + 18883 + 39003）
+adb shell "am start -n com.vwid.amapbridge/.MainActivity"
+sleep 2
+```
+
+> **⚠️ 别忘了加白名单**：打开车机上的「联网名单管理」（`ivi-whitelist-manager`），把 **高德仪表联动 / `com.vwid.amapbridge`** 勾选为 **B2C** 并点击保存应用！否则它无法连接 `[fd53:7cb8:383:3::108]:50007`。
+
+#### 方案 B（备选 · 使用 `sing-box` 纯本地代理模式）
+
+如果你不想装 `AmapClusterBridge.apk` 而偏好使用 `sing-box`，按以下子步骤操作（**方案 A 用户请直接跳过本节看 Step 1 验收**）：
 
 #### 1.1 在电脑上创建配置文件 `local-proxy.json`
 
@@ -208,16 +233,21 @@ adb shell "ip addr show tun0 2>&1"
 
 ---
 
-### Step 2：彻底静音 `sing-box` 的每秒提示音
+### Step 2：彻底静音代理服务的系统提示音
 
-`sing-box` 启动后，默认每秒刷新一次网速通知，会导致大众车机每秒响一次系统提示音。只需执行这一条命令即可**永久静音**（重启车机依然有效，且不影响代理运行）：
+- **方案 A（`AmapClusterBridge`）** 已在 Step 1 执行过静音；
+- **方案 B（`sing-box`）** 默认每秒刷新一次网速通知，会导致大众车机每秒响一次提示音，必须执行：
 
 ```bash
+# 方案 A 静音（如 Step 1 已执行可跳过）
+adb shell "cmd appops set com.vwid.amapbridge POST_NOTIFICATION ignore"
+
+# 方案 B (sing-box) 静音
 adb shell "cmd appops set io.nekohasekai.sfa POST_NOTIFICATION ignore"
 ```
 
 **PASS 验收标准**：
-- 执行 `adb shell "cmd appops get io.nekohasekai.sfa POST_NOTIFICATION"` 返回包含 `POST_NOTIFICATION: ignore`。
+- 对应包名执行 `adb shell "cmd appops get <包名> POST_NOTIFICATION"` 返回包含 `POST_NOTIFICATION: ignore`。
 - 车机不再响提示音，且 Step 1 中的 `2A38` / `49C3` 端口依然处于 `0A` 监听状态。
 
 ---
@@ -389,9 +419,9 @@ adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 
 | 现象 | 排查命令 / 原因 | 解决方法 |
 |---|---|---|
-| 高德依然无网络，`/proc/net/tcp` 里有很多状态 `02` (`SYN_SENT`) | `HttpProxyConfig.txt` 路径不对、或 `sing-box` 未启动、或 `sing-box` 没加 B2C 白名单 | 1. 确认 `cat /sdcard/amapauto9/Log/HttpProxyConfig.txt` 为 `http=127.0.0.1:10808`<br>2. 确认 `sing-box` 监听了 `2A38`<br>3. 去车机「联网名单管理」把 `sing-box` 勾上 **B2C** |
-| 高德能搜索但“发送到车”收不到 | `49C3` 端口没监听，或 `aos_ip_config_production.ini` 写成了 `[MQTT_URL=9999]` | 检查 `local-proxy.json` 含 `18883` 的 `direct` 入站；检查 ini 第一行严格是 `[MQTT_URL]=9999`；改完后 `am force-stop` 重启高德 |
-| 车机冷启动/断电重启后高德又断网了 | `sing-box` 后台服务未自启 | 方案 1：在 `sing-box` 设置里开启开机自启；方案 2：每次上车若高德离线，打开 `sing-box` 点一下“启动”即可（`HttpProxyConfig.txt` / `adapter_history` / `aos_ip_config_production.ini` / 静音设置全部永久保留，无需重配） |
+| 高德依然无网络，`/proc/net/tcp` 里有很多状态 `02` (`SYN_SENT`) | `HttpProxyConfig.txt` 路径不对、或代理未启动、或代理 App 没加 B2C 白名单 | 1. 确认 `cat /sdcard/amapauto9/Log/HttpProxyConfig.txt` 为 `http=127.0.0.1:10808`<br>2. 确认 `2A38` 处于 `0A` 监听状态（方案 A 可打开 `AmapClusterBridge` 界面直接看“运行中”与“上游错误”）<br>3. 去车机「联网名单管理」把 **`com.vwid.amapbridge`**（方案 A）或 **`io.nekohasekai.sfa`**（方案 B）勾上 **B2C** |
+| 高德能搜索但“发送到车”收不到 | `49C3` 端口没监听，或 `aos_ip_config_production.ini` 写成了 `[MQTT_URL=9999]` | 检查 `49C3` 处于 `0A` 监听；检查 ini 第一行严格是 `[MQTT_URL]=9999`；改完后 `am force-stop` 重启高德 |
+| 车机冷启动/断电重启后高德又断网了 | 方案 B（`sing-box`）后台服务未自启 | **强烈建议改用方案 A（`AmapClusterBridge.apk`）**，高德启动发广播或收到开机广播时会自动拉起 `10808`/`18883`；若坚持用 `sing-box`，需在其设置里开启开机自启或手动点一下“启动” |
 | `adb devices` 突然变 `offline` 或 `adb connect` 报 `Connection refused` | 车机 AGL 的 `socat 5555` 转发通常是单连接，旧连接没释放会拒收新连接 | 先 `adb disconnect`，等 3 秒再 `adb connect 车机IP:5555`；如仍不行，检查电脑是否仍连在车机 Wi-Fi 热点上 |
 | 屏幕出现红色水印 `本地存在测试文件: FuncConfig.dat` | 残留了之前测试用的 `FuncConfig.dat` | 执行 `adb shell "rm -rf /sdcard/amapauto9/FuncConfig"` 并重启高德 |
 | 高德车速一直稳定比仪表盘快 1~2 km/h | 高德纯 GPS 模式在 `≥15 km/h` 时内置 `+1.5 km/h` 补偿 | 属正常现象；如强迫症想完全贴合表显，可用 Step 5 方式 B 把 `CONFIG_GROUP` 改为 `115^1\|161^0.277778\|162^-2\|196^15` 后重推重启 |

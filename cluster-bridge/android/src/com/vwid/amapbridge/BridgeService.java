@@ -46,6 +46,7 @@ public class BridgeService extends Service {
     private Thread mAcceptThread;
     private Thread mHeartbeatThread;
     private BroadcastReceiver mDynReceiver;
+    private LocalProxyRelay mProxyRelay;
 
     private static class ClientWriter {
         final Socket socket;
@@ -89,7 +90,9 @@ public class BridgeService extends Service {
         registerDynamicReceiver();
         startServer();
         startHeartbeat();
-        Log.i(TAG, "BridgeService created on port " + PORT);
+        mProxyRelay = new LocalProxyRelay();
+        mProxyRelay.start();
+        Log.i(TAG, "BridgeService created on port " + PORT + " + local proxy 10808/18883");
     }
 
     private void startForegroundSafe() {
@@ -110,7 +113,7 @@ public class BridgeService extends Service {
             }
             Notification n = b
                 .setContentTitle("高德仪表联动")
-                .setContentText("运行中 (:" + PORT + ")")
+                .setContentText("运行中 (仪表:" + PORT + " / 网络:10808,18883)")
                 .setSmallIcon(android.R.drawable.ic_menu_directions)
                 .setOngoing(true)
                 .build();
@@ -139,8 +142,9 @@ public class BridgeService extends Service {
                 try {
                     // Dual-stack IPv6 wildcard [::]:39003 accepts IPv6 from AGL (fd53:7cb8:383:3::108) and IPv4 localhost
                     InetAddress bindAddr = Inet6Address.getByName("::");
-                    mServerSocket = new ServerSocket(PORT, 8, bindAddr);
+                    mServerSocket = new ServerSocket();
                     mServerSocket.setReuseAddress(true);
+                    mServerSocket.bind(new java.net.InetSocketAddress(bindAddr, PORT), 8);
                     Log.i(TAG, "Listening on [::]:" + PORT);
                     while (sRunning && !mServerSocket.isClosed()) {
                         Socket client = mServerSocket.accept();
@@ -289,6 +293,9 @@ public class BridgeService extends Service {
     @Override
     public void onDestroy() {
         sRunning = false;
+        if (mProxyRelay != null) {
+            mProxyRelay.stop();
+        }
         if (mDynReceiver != null) {
             try { unregisterReceiver(mDynReceiver); } catch (Exception ignored) {}
         }
