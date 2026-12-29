@@ -6,6 +6,7 @@ import android.util.Log;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Installs native proxy environment variables (http_proxy / https_proxy / no_proxy)
@@ -14,8 +15,10 @@ import java.net.Socket;
  *
  * Priority:
  *   1. Local bridge 127.0.0.1:10808 (AmapClusterBridge / 高德代理桥, already B2C whitelisted,
- *      forwards to [fd53:7cb8:383:3::108]:50007) -- reachable on the head unit for any UID;
- *   2. Android global setting "http_proxy" (e.g. 127.0.0.1:10808 in the phone test env);
+ *      forwards to [fd53:7cb8:383:3::108]:50007) -- probed on a worker thread to avoid
+ *      NetworkOnMainThreadException on targetSdk>=30;
+ *   2. Android global setting "http_proxy" (skipping VW B2B proxy *:50006 which rejects
+ *      B2C UIDs such as com.tencent.qqmusiccar.pub);
  *   3. Vehicle IVI B2C proxy fallback: http://[fd53:7cb8:383:3::108]:50007
  */
 public final class VwProxyEnv {
@@ -23,6 +26,8 @@ public final class VwProxyEnv {
     private static final String BRIDGE_HOST = "127.0.0.1";
     private static final int BRIDGE_PORT = 10808;
     private static final String DEFAULT_PROXY = "http://[fd53:7cb8:383:3::108]:50007";
+    private static final String NO_PROXY_ENV = "127.0.0.1,localhost,::1";
+    private static final String NO_PROXY_JAVA = "localhost|127.0.0.1|::1";
     private static volatile boolean sInstalled = false;
 
     private VwProxyEnv() {}
@@ -39,11 +44,14 @@ public final class VwProxyEnv {
             }
             if (p == null && ctx != null) {
                 try {
-                    p = Settings.Global.getString(ctx.getContentResolver(), "http_proxy");
+                    String gp = Settings.Global.getString(ctx.getContentResolver(), "http_proxy");
+                    if (gp != null) {
+                        gp = gp.trim();
+                        if (!gp.isEmpty() && !"null".equals(gp) && !isVwB2bProxy(gp)) {
+                            p = gp;
+                        }
+                    }
                 } catch (Throwable ignored) {}
-            }
-            if (p != null) {
-                p = p.trim();
             }
             if (p == null || p.isEmpty() || "null".equals(p)) {
                 p = DEFAULT_PROXY;
@@ -52,7 +60,10 @@ public final class VwProxyEnv {
             }
             android.system.Os.setenv("http_proxy", p, true);
             android.system.Os.setenv("https_proxy", p, true);
-            android.system.Os.setenv("no_proxy", "127.0.0.1,localhost,::1", true);
+            android.system.Os.setenv("no_proxy", NO_PROXY_ENV, true);
+            android.system.Os.setenv("HTTP_PROXY", p, true);
+            android.system.Os.setenv("HTTPS_PROXY", p, true);
+            android.system.Os.setenv("NO_PROXY", NO_PROXY_ENV, true);
             applyJavaProxy(p);
             Log.i(TAG, "native proxy env installed: " + p);
         } catch (Throwable t) {
@@ -60,21 +71,37 @@ public final class VwProxyEnv {
         }
     }
 
-    private static boolean probe(String host, int port) {
-        Socket s = null;
-        try {
-            s = new Socket();
-            s.connect(new InetSocketAddress(host, port), 300);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        } finally {
-            try {
-                if (s != null) {
-                    s.close();
+    private static boolean isVwB2bProxy(String p) {
+        String lower = p.toLowerCase();
+        return lower.endsWith(":50006") || lower.contains("ip6-ivi:50006");
+    }
+
+    private static boolean probe(final String host, final int port) {
+        final AtomicBoolean ok = new AtomicBoolean(false);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Socket s = null;
+                try {
+                    s = new Socket();
+                    s.connect(new InetSocketAddress(host, port), 300);
+                    ok.set(true);
+                } catch (Throwable ignored) {
+                } finally {
+                    try {
+                        if (s != null) {
+                            s.close();
+                        }
+                    } catch (Throwable ignored) {}
                 }
-            } catch (Throwable ignored) {}
-        }
+            }
+        }, "QQProxyProbe");
+        t.setDaemon(true);
+        try {
+            t.start();
+            t.join(450);
+        } catch (Throwable ignored) {}
+        return ok.get();
     }
 
     private static void applyJavaProxy(String p) {
@@ -107,7 +134,9 @@ public final class VwProxyEnv {
             System.setProperty("http.proxyPort", port);
             System.setProperty("https.proxyHost", host);
             System.setProperty("https.proxyPort", port);
-            Log.i(TAG, "java proxy props: " + host + ":" + port);
+            System.setProperty("http.nonProxyHosts", NO_PROXY_JAVA);
+            System.setProperty("https.nonProxyHosts", NO_PROXY_JAVA);
+            Log.i(TAG, "java proxy props: " + host + ":" + port + " (nonProxy=" + NO_PROXY_JAVA + ")");
         } catch (Throwable t) {
             Log.w(TAG, "java proxy props failed: " + t);
         }

@@ -38,8 +38,8 @@
     <b>三个问题、三个根因、七项改动（含签名还原与车机代理增强）：</b><br>
     ① <b>重签名后推荐页加载失败</b> → <code>musics.fcg</code> 走 MER 签名，服务端回 code 2000 → 改走不加密接口 <code>musicu.fcg</code>；<br>
     ② <b>改包名 .pub 后卡启动页/灰屏</b> → BootLoader 启动任务硬编码进程名 <code>com.tencent.qqmusiccar</code> → <code>BLUtils.e()</code> 加 <code>.pub</code> 进程名兼容；<br>
-    ③ <b>QUIC 降级与车机增强</b> → 7 文件 16 处去 <code>-quic</code> 域名 + <code>SignatureSpoof</code>（还原腾讯原版签名）+ <code>VwProxyEnv</code>（优先 10808 高德代理桥）。<br>
-    最终产物：<code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（包名 <code>com.tencent.qqmusiccar.pub</code>，显示名「QQ音乐公众版」，SHA-256 <code>25ed937b…9dbed6</code>，真机验证通过）。
+    ③ <b>QUIC/TP2P/TmePush 切歌提速 + 代理签名增强 + 去常驻通知</b> → 禁 TP2P 消除 30.1s 切歌卡死、逻辑层禁 XQUIC、停 <code>TmePush</code> 刷屏风暴、修复 <code>VwProxyEnv</code> 子线程探测 10808 并跳过 `:50006`、砍掉通知栏常驻。<br>
+    最终产物：<code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk</code>（包名 <code>com.tencent.qqmusiccar.pub</code>，显示名「QQ音乐公众版」，SHA-256 <code>6c074c57…d00ee08</code>）。
   </div>
 
   <h2>一、对照实验矩阵（<span class="tag c">Confirmed</span> 真机实测）</h2>
@@ -78,11 +78,11 @@ return required.equals(current.replace("com.tencent.qqmusiccar.pub", "com.tencen
   <h2>四、最终产物与改动清单</h2>
   <table>
     <tr><th style="width:18%">项</th><th>值</th></tr>
-    <tr><td>最终文件</td><td><code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（84,657,223 字节；基础修复里程碑包为 <code>qqmusiccar-pub-musicu-fix.apk</code>，SHA-256 <code>67ddbae5…1a98d</code>，不入库）</td></tr>
+    <tr><td>最终文件</td><td><code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk</code>（84,702,279 字节；旧版 <code>noquic</code> SHA-256 <code>25ed937b…9dbed6</code>）</td></tr>
     <tr><td>包名 / 显示名</td><td><code>com.tencent.qqmusiccar.pub</code> / QQ音乐公众版</td></tr>
     <tr><td>签名</td><td class="ok">v1/v2/v3 全通过；证书 SHA-256 <code>ecdd486f…0f4e5</code>（自有 keystore <code>qqmusic.jks</code>，alias <code>qqmusic</code>）</td></tr>
-    <tr><td>APK SHA-256</td><td><code>25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6</code></td></tr>
-    <tr><td>全部改动（7 项）</td><td>① <code>QQMusicCGIConfig</code>：<code>musics.fcg</code>→<code>musicu.fcg</code>　② <code>BLUtils.e()</code>：<code>.pub</code> 进程名兼容　③ Manifest：package/authorities/permissions/taskAffinity 同步 <code>.pub</code>　④ 显示名改「QQ音乐公众版」　⑤ 5 处 smali 硬编码 authority 同步 <code>.pub</code>　⑥ <code>classes7.dex</code>：<code>SignatureSpoof</code> + <code>VwProxyEnv</code>　⑦ 7 文件 16 处去 <code>-quic</code> 域名</td></tr>
+    <tr><td>APK SHA-256</td><td><code>6c074c57ccaa6f17e0078d7f77361d76a55b48777013086bf00b22839d00ee08</code></td></tr>
+    <tr><td>全部改动（10 项）</td><td>① <code>QQMusicCGIConfig</code>：<code>musics.fcg</code>→<code>musicu.fcg</code>　② <code>BLUtils.e()</code>：<code>.pub</code> 进程名兼容　③ Manifest 同步 <code>.pub</code>　④ 显示名改「QQ音乐公众版」　⑤ 5 处硬编码 authority 同步 <code>.pub</code>　⑥ <code>classes7.dex</code>：<code>SignatureSpoof</code> + <code>VwProxyEnv</code>（子线程 10808 + 过滤 <code>:50006</code> + <code>nonProxyHosts</code>）　⑦ 逻辑层禁 XQUIC + 去 <code>-quic</code>　⑧ 禁 TP2P/QMDL　⑨ 禁 <code>TmePush</code> 刷屏　⑩ 砍掉通知栏常驻</td></tr>
   </table>
 
   <h2>五、真机验证</h2>
@@ -107,7 +107,8 @@ return required.equals(current.replace("com.tencent.qqmusiccar.pub", "com.tencen
     <li><b>VwProxyEnv 内置代理 env</b>：<code>Os.setenv</code> 设 http_proxy/https_proxy/no_proxy + <code>System.setProperty</code> 同步 Java 层；优先级：探测 <code>127.0.0.1:10808</code>（高德代理桥 AmapClusterBridge，已 B2C 白名单、回环任意 UID 可达）→ 系统 global http_proxy → <code>http://[fd53:7cb8:383:3::108]:50007</code>。</li>
     <li><b>去 -quic 域名</b>：7 文件 16 处 <code>qplaycloud-quic.y.qq.com</code> → <code>qplaycloud.y.qq.com</code>；真机 <code>/proc/net/udp</code> 中 UDP 443 ESTABLISHED 连接消失，全部走 TCP 443 经代理。</li>
     <li><b>手机代理环境模拟</b>：<code>settings put global http_proxy 127.0.0.1:10808</code> + <code>adb reverse tcp:10808 → tcp:18080</code>（保活）→ 本机仅 TCP 网关 18080 → 7890；车机等价物为高德代理桥 127.0.0.1:10808 → [fd53:7cb8:383:3::108]:50007。</li>
-    <li><b>最新产物</b>：<code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>，SHA-256 <code>25ed937b…9dbed6</code>。</li>
+    <li><b>车机切歌慢（30s+）修复 &amp; 去常驻通知（2026-12-29 晚）</b>：禁用 TP2P/QMDL（<code>AudioStreamP2PController.b()/P()=false</code> + <code>AudioStreamP2PHelper.p()=null</code>，消除 30.1s 本地代理超时）、逻辑层禁 XQUIC（<code>QuicService.J()</code> 强制关闭 + <code>QuicRequestExecutor.intercpet()=false</code>）、禁 <code>TmePush</code>（<code>PushNative.&lt;clinit&gt;</code> 不加载 <code>pushbase</code> + <code>TMEMatrix.startMatrixCore()</code> 空返回）、修复 <code>VwProxyEnv</code> 子线程探测 10808 并跳过 <code>:50006</code>、锁定 <code>NotificationParams.a=1</code> 并禁用 <code>PlayerNotificationManager</code> 砍掉通知栏常驻（脚本见 <code>apply_fastswitch_patch.py</code>）。</li>
+    <li><b>最新产物</b>：<code>qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk</code>，SHA-256 <code>6c074c57…d00ee08</code>。</li>
   </ul>
 
   <div class="foot">

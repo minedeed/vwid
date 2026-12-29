@@ -3,7 +3,7 @@
 > 整理时间：2026-12-29
 > 真机：Samsung SM-F711U（Android 15, arm64）· 车机：VW ID ICAS3 / 2995（Android 9）
 > 目标 APK：QQ音乐车机版 3.18.0.3（`com.tencent.qqmusiccar`）
-> 最终产物：`com.tencent.qqmusiccar.pub`「QQ音乐公众版」— `qqmusiccar-pub-musicu-sigproxy-noquic.apk`
+> 最终产物：`com.tencent.qqmusiccar.pub`「QQ音乐公众版」— `qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk`
 
 ---
 
@@ -18,6 +18,7 @@
   - [4.3 问题三：QUIC/UDP 443 未降级](#43-问题三quicudp-443-未降级)
   - [4.4 增强一：SignatureSpoof 签名还原](#44-增强一signaturespoof-签名还原)
   - [4.5 增强二：VwProxyEnv 内置代理环境](#45-增强二vwproxyenv-内置代理环境)
+  - [4.6 车机实测切歌慢（30s+）修复与砍掉通知栏常驻](#46-车机实测切歌慢30s修复与砍掉通知栏常驻)
 - [五、手机代理环境模拟（对齐车机）](#五手机代理环境模拟对齐车机)
 - [六、最终产物与全部改动清单](#六最终产物与全部改动清单)
 - [七、真机验证记录](#七真机验证记录)
@@ -49,7 +50,11 @@
 | ② | 改包名 `.pub` 卡启动 / 灰屏 | BootLoader `Task.z()` 按硬编码进程名过滤，`.pub` 进程名不匹配 → 主进程启动任务全部跳过 → `MainViewTask` / `EdgeTask`（`OpenApiSDK.init`）等全不跑 | `BLUtils.e()` 加 `.pub` 兼容 |
 | ③ | QUIC 仍走 UDP 443 直连 | `qplaycloud-quic.y.qq.com` 的 XQUIC 连接；HTTP 代理不管 UDP | 7 文件 16 处去 `-quic` |
 | ④ | 重签名后签名指纹与原版不符（潜在校验风险） | 证书被换 | 新增 `SignatureSpoof`（classes7.dex） |
-| ⑤ | Native 层不走系统代理 | `http_proxy` 只影响 Java 层 | 新增 `VwProxyEnv`（classes7.dex） |
+| ⑤ | Native 层不走系统代理 / 主线程探测误落回 B2B 50006 | `attachBaseContext` 主线程 `Socket.connect` 抛 `NetworkOnMainThreadException` 回退到 `ip6-ivi:50006` | `VwProxyEnv` 改为子线程 `QQProxyProbe` 探测 + 过滤 `:50006` + 补 `nonProxyHosts` |
+| ⑥ | 车机实测切歌卡死 **30.1 秒** | `libtp2p.so` 本地回环代理不读 `http_proxy`，直连公网被 2995 防火墙丢包，等 30s 超时才降级直连 CDN（实际起播仅 0.3s） | 禁 TP2P/QMDL（`AudioStreamP2PController.b()/P()=false` + `AudioStreamP2PHelper.p()=null`） |
+| ⑦ | 去 `-quic` 后 XQUIC 仍重试 3s+（`ERROR -10`） | 替换 `qplaycloud-quic` → `qplaycloud` 连 `UrlConfig` QUIC 白名单也一并改成了 `qplaycloud.y.qq.com` | `QuicService.J()` 强制关闭 + `QuicRequestExecutor.intercpet()=false` |
+| ⑧ | 切歌掉帧（187 帧）与 4s 长 GC | `TmePush`（`libpushbase.so`）解析 `accesstpush.tencentmusic.com` 失败后以 500~900 条/秒无退避死循环刷屏 | `PushNative.<clinit>()` 不加载 `pushbase` + `TMEMatrix.startMatrixCore()` 空返回 |
+| ⑨ | 通知栏常驻播放通知 | `BizPlayerProvider` 将 `NotificationParams.a` 设为 `2` 并由 `PlayerNotificationManager` 刷新 `id=2` | 锁定 `NotificationParams.a = 1`（官方内置无通知开关）+ 禁 `PlayerNotificationManager.f()/g()/h()` |
 
 ---
 
@@ -211,6 +216,28 @@ I QQProxyEnv: native proxy env installed: http://127.0.0.1:10808
 
 ---
 
+### 4.6 车机实测切歌慢（30s+）修复与砍掉通知栏常驻
+
+在实车 ICAS3（2995，UID `10091`）抓取完整切歌 logcat 与 `/proc/net/tcp` 后，定位到 4 个切歌慢根因并一并处理通知栏常驻（自动化补丁脚本见 [`qq-music/apply_fastswitch_patch.py`](qq-music/apply_fastswitch_patch.py)）：
+
+1. **主因（30.1 秒硬卡）：禁用 TP2P/QMDL（`libtp2p.so`）**
+   - 切歌时 `DownloadServiceLoader` 先 ping `http://127.0.0.1:<port>/vod.p2p.com/ping_server` 返回 200，随后向 `libtp2p.so` 本地代理请求音频流；但 `libtp2p.so` 不读取 `http_proxy` 环境变量，直连 `evdns`（`119.29.29.29/223.5.5.5`）和 CDN 被车机防火墙静默丢包，硬等 `0x7530`（30,000 ms）超时后才降级到 Java 直连 `isure6-stream-xyy6.tencentmusic.com`（降级后仅 **0.3 秒**即解码出声）。
+   - 修复：`AudioStreamP2PController.b()`（`canUseP2P`）与 `P()` 均返回 `false`，`AudioStreamP2PHelper.p()` 返回 `null`（所有调用方已核验空安全），不再加载 `libtp2p.so` 或监听 4 个回环端口。
+2. **次因一（3 秒+ 重试）：逻辑层彻底关闭 XQUIC**
+   - 此前字符串替换把 `UrlConfig.<clinit>` 与 `QuicService$initQuic$1.i()` 的白名单也改成了 `qplaycloud.y.qq.com`，导致 `music_open_api.fcg` 反而命中 QUIC，在车机上连续报 `tquic_endpoint.cc(597) write packet[len: 1200] error: ERROR -10` 重试 3.16 秒。
+   - 修复：`QuicService.J()` 入口强制 `p2 = 0`（`this.b = false` 直接返回，不加载 `libXquic.so`/`libtquic.so`），同时 `QuicRequestExecutor.intercpet()` 直接返回 `false`。
+3. **次因二（主线程掉帧 & 4s GC）：停掉 `TmePush` 重试风暴**
+   - `libpushbase.so` 解析 `accesstpush.tencentmusic.com` 失败后无退避死循环重连（13.4 秒打出 7,465 条 `E/TmePush`，峰值 896 条/秒），伴随 `GC total 4.182s` 与 `Choreographer: Skipped 187 frames`。
+   - 修复：`PushNative.<clinit>()` 不调用 `System.loadLibrary("pushbase")`（保持 `PushNative.a = false`），`TMEMatrix.startMatrixCore()` 空返回。
+4. **次因三：修复 `VwProxyEnv` 主线程探测失败误落回 B2B 代理 `ip6-ivi:50006`**
+   - 原 `probe("127.0.0.1", 10808)` 在 `attachBaseContext()` 主线程执行同步 `Socket.connect()`，在 `targetSdk=33` 下抛 `NetworkOnMainThreadException` 被吞，回退到全局代理 `ip6-ivi:50006`（B2B 端口，非 B2C `50007`）。
+   - 修复：[`VwProxyEnv.java`](qq-music/src/com/vwid/qqproxy/VwProxyEnv.java) 改为子线程 `QQProxyProbe` 探测（`join(450)`）、过滤 `*:50006` / `ip6-ivi:50006`、补齐 `http.nonProxyHosts` / `https.nonProxyHosts`（`localhost|127.0.0.1|::1`）及大写 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`。
+5. **砍掉通知栏常驻**
+   - `BizPlayerProvider` 与 `QQPlayerServiceNew` 锁定内置无通知开关 `NotificationParams.a = 1`（走官方自带的 `[makeForeground] not show Notification` 与 `startService` 分支，避免 5 秒前台服务崩溃，且不影响 `MediaSession` 切歌/媒体卡片），同时禁用 `PlayerNotificationManager.f()/g()/h()`。
+   - 若切到导航后台听歌需要保留前台服务保活，可用 `apply_fastswitch_patch.py --keep-notif` 构建并配合 `adb shell appops set com.tencent.qqmusiccar.pub POST_NOTIFICATION ignore` 系统级隐藏通知。
+
+---
+
 ## 五、手机代理环境模拟（对齐车机）
 
 车机上 `AmapClusterBridge`（`com.vwid.amapbridge`，俗称「高德代理桥」）：
@@ -244,13 +271,13 @@ adb reverse tcp:50007 tcp:18080
 
 | 项 | 值 |
 |---|---|
-| 文件 | [`qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk`](qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk) |
-| 大小 | 84,657,223 字节 |
+| 文件 | [`qq-music/qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk`](qq-music/qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk) |
+| 大小 | 84,702,279 字节 |
 | 包名 | `com.tencent.qqmusiccar.pub` |
 | 显示名 | QQ音乐公众版 |
 | 签名 | v1 / v2 / v3 全通过；自有证书 `CN=QQMusic Public, O=VWID, C=CN`，SHA-256 `ecdd486fab0f6e185ea5be7b3269a97335092668e5f3537326931b855ce0f4e5` |
-| APK SHA-256 | `25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6` |
-| 源码 | [`qq-music/src/com/vwid/qqproxy/`](qq-music/src/com/vwid/qqproxy/)（`SignatureSpoof.java`、`VwProxyEnv.java`） |
+| APK SHA-256 | `6c074c57ccaa6f17e0078d7f77361d76a55b48777013086bf00b22839d00ee08` |
+| 源码与脚本 | [`qq-music/src/com/vwid/qqproxy/`](qq-music/src/com/vwid/qqproxy/)（`SignatureSpoof.java`、`VwProxyEnv.java`）+ [`qq-music/apply_fastswitch_patch.py`](qq-music/apply_fastswitch_patch.py) |
 
 ### 6.2 全部改动清单
 
@@ -261,8 +288,11 @@ adb reverse tcp:50007 tcp:18080
 | 3 | `AndroidManifest.xml` | `package` → `com.tencent.qqmusiccar.pub`；authorities / permissions / taskAffinity 同步 `.pub` |
 | 4 | `res/values*/strings.xml` | `app_name` → QQ音乐公众版 |
 | 5 | 5 处 smali 硬编码 authority | 同步 `.pub`（`SearchContract` / `SearchProvider`×2 / `UpdateUtilKt` / `PlayProcessProviderUri$2`） |
-| 6 | `classes7.dex`（新增） | `SignatureSpoof` + `VwProxyEnv`，注入 `MusicApplication.attachBaseContext()` |
-| 7 | 7 个 smali（16 处） | `qplaycloud-quic.y.qq.com` → `qplaycloud.y.qq.com` |
+| 6 | `classes7.dex`（新增） | `SignatureSpoof` + `VwProxyEnv`（子线程探测 `127.0.0.1:10808`、跳过 `:50006`、补 `nonProxyHosts`），注入 `MusicApplication.attachBaseContext()` |
+| 7 | 7 个 smali（16 处）+ `QuicService` + `QuicRequestExecutor` | 去 `-quic` 域名 + 逻辑层彻底关闭 XQUIC（`QuicService.J` 强制 `p2=0`、`QuicRequestExecutor.intercpet=false`） |
+| 8 | `AudioStreamP2PController` + `AudioStreamP2PHelper` | 禁用 TP2P/QMDL（`b()/P()=false`、`p()=null`），消除切歌 30.1s 卡死 |
+| 9 | `PushNative` + `TMEMatrix` | 不加载 `libpushbase.so` + `startMatrixCore()` 空返回，消除 `TmePush` 刷屏风暴 |
+| 10 | `BizPlayerProvider` + `QQPlayerServiceNew` + `PlayerNotificationManager` | 锁定 `NotificationParams.a = 1` + 禁用 `f()/g()/h()`，砍掉通知栏常驻 |
 
 ### 6.3 历史版本产物
 
@@ -277,7 +307,9 @@ adb reverse tcp:50007 tcp:18080
 | `qqmusiccar-pub-musicu.apk` | `427877e50f21404180fa3b1a8745bc499bc045868f3124eeeb2b3f0cf867c362` | `.pub` + musicu（卡启动，未含 BLUtils 修复） |
 | `qqmusiccar-pub-musicu-fix.apk` | `67ddbae5db89c9469afd1eea17078d41d84461189915e7ee410173d3bd21a98d` | `.pub` + musicu + BLUtils（启动修复） |
 | `qqmusiccar-pub-musicu-sigproxy.apk` | `ed72c40fca18fe397655f9ddc27d7e6038f95ecd25ee3fea97929020eef12a97` | + SignatureSpoof + VwProxyEnv(10808) |
-| `qqmusiccar-pub-musicu-sigproxy-noquic.apk` | `25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6` | **最终版**：+ 去 `-quic` 域名 |
+| `qqmusiccar-pub-musicu-sigproxy-noquic.apk` | `25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6` | + 去 `-quic` 域名（实车发现 TP2P 30s 卡切歌） |
+| `qqmusiccar-pub-musicu-sigproxy-noquic-nop2p.apk` | `ea1994cb1e1743de2a9843258ed5c54b554f566e55c5517cec88434f377a81ac` | + 切歌提速 4 项修复（保留前台通知，可用 `--keep-notif` 复现） |
+| `qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk` | `6c074c57ccaa6f17e0078d7f77361d76a55b48777013086bf00b22839d00ee08` | **最终版**：+ 切歌提速 4 项修复 + 砍掉通知栏常驻 |
 
 ---
 
@@ -324,6 +356,9 @@ java -jar tools/smali/apktool.jar d orig-qqmusiccar.apk -o qqm
 #      6) 7 文件 16 处 qplaycloud-quic → qplaycloud
 #      7) MusicApplication.attachBaseContext 注入 SignatureSpoof/VwProxyEnv）
 
+# 2.5) 应用切歌提速与去常驻通知 smali 补丁（如需保留前台通知加 --keep-notif）
+python3 qq-music/apply_fastswitch_patch.py qqm
+
 # 3) 编译 classes7.dex（com.vwid.qqproxy 两个 Java 类）
 javac -source 1.8 -target 1.8 -encoding UTF-8 \
   -classpath tools/android-toolchain/android-9/android.jar \
@@ -339,11 +374,11 @@ zipalign -f -p 4 unsigned.apk aligned.apk
 apksigner sign --ks /path/to/your-qqmusic.jks --ks-key-alias qqmusic \
   --ks-pass pass:<your_pass> --key-pass pass:<your_pass> \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-  --out qqmusiccar-pub-musicu-sigproxy-noquic.apk aligned.apk
+  --out qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk aligned.apk
 
 # 5) 装机（非官方签名需先卸官方版或临时关闭 verifier）
 adb shell "settings put global verifier_verify_adb_installs 0; settings put global package_verifier_enable 0"
-adb install -r qqmusiccar-pub-musicu-sigproxy-noquic.apk
+adb install -r qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk
 adb shell "settings put global verifier_verify_adb_installs 1; settings put global package_verifier_enable 1"
 ```
 
