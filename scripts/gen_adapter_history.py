@@ -4,11 +4,11 @@
 仅依赖系统自带 python3 + openssl，无需安装任何第三方 Python 包。
 
 用法示例:
-  # 1. 生成默认大众 ID 2995 修复文件（530m 偏移修复 115^1 + 3.6x 车速修正 161^0.277778）
+  # 1. 生成默认大众 ID 2995 修复文件（530m 偏移修复 115^1 + 3.6x 车速修正 161^0.277778 + 抵消高德默认 +1.5~2km/h 补偿 162^-2|196^15）
   python3 scripts/gen_adapter_history.py -o adapter_history
 
-  # 2. 自定义参数（例如额外微调 >=15km/h 车速减 2km/h）
-  python3 scripts/gen_adapter_history.py --config-group "115^1|161^0.277778|162^-2|196^15" -o adapter_history
+  # 2. 自定义参数（例如微调为减 1km/h 或不减偏移）
+  python3 scripts/gen_adapter_history.py --config-group "115^1|161^0.277778|162^-1|196^15" -o adapter_history
 
   # 3. 解密查看车机上拉取下来的 adapter_history 内容
   python3 scripts/gen_adapter_history.py --decode configs/adapter_history
@@ -75,8 +75,8 @@ def main() -> int:
     parser.add_argument("--decode", metavar="FILE", help="Decrypt an existing adapter_history file and print to stdout")
     parser.add_argument(
         "--config-group",
-        default="115^1|161^0.277778",
-        help="Value for configGroup (default: '115^1|161^0.277778')",
+        default="115^1|161^0.277778|162^-2|196^15",
+        help="Value for configGroup (default: '115^1|161^0.277778|162^-2|196^15')",
     )
     parser.add_argument(
         "--file-version",

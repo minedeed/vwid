@@ -16,9 +16,10 @@
 | [`soda-music/`](soda-music/) | **汽水音乐补丁源码、构建脚本与成品 APK**：`soda-music-vw-relay.apk` + `LocalMediaRelay.java` + `SignatureSpoof.java` + `build.sh` |
 | [`cluster-bridge/android/`](cluster-bridge/android/) | **核心二合一 APK**：`AmapClusterBridge.apk`（v1.1.1，仅 21 KB，无 Root），同时提供 **免 `sing-box` 本地代理桥（`10808` + `18883`）** + **高德广播转发（`39003`）** |
 | [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
+| [`car-launcher/`](car-launcher/) | **车机应用启动器（v1.2.0，29 KB）**：横屏大图标聚合全部安卓 App，内置一键唤起隐藏的「安卓车载设置（`CarSettings`）」、长按直弹系统卸载、批量卸载模式与置顶 |
 | [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |
 | [`configs/aos_ip_config_production.ini`](configs/aos_ip_config_production.ini) | 高德 MQTT 发送到车重定向配置（`[MQTT_URL]=9999`） |
-| [`configs/adapter_history`](configs/adapter_history) | 预生成的 224 字节无水印加密适配文件（`115^1\|161^0.277778`） |
+| [`configs/adapter_history`](configs/adapter_history) | 预生成的 240 字节无水印加密适配文件（`115^1\|161^0.277778\|162^-2\|196^15`，定位纠偏 + 3.6× 车速校准 + `-2 km/h` 补偿对齐仪表盘） |
 | [`configs/local-proxy.json`](configs/local-proxy.json) | （备选）`sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
 | [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，可自定义 `115/161/162/196`） |
 
@@ -33,7 +34,7 @@
 | 1 | **高德已加 B2C 白名单但仍无网络**（无法搜地址、无实时路况/红绿灯） | 高德 9.5 的 C++ 网络引擎（`libGNet.so`）无视 Android 系统代理，直连公网 IPv4，被未 Root 的 Android 内核防火墙直接丢弃 | **推荐免 `sing-box`**：安装本仓库 21 KB 二合一 `AmapClusterBridge.apk`（内置 `LocalProxyRelay`），在 `127.0.0.1:10808` 直接中继至 `[fd53:7cb8:383:3::108]:50007`（也兼容 `sing-box` 纯本地代理）；通过 `HttpProxyConfig.txt` 让高德走 `127.0.0.1:10808` | 无（不建 `tun0`，< 1 MB 内存，开机自启） |
 | 2 | **代理前台服务触发车机提示音** | 大众 `CnsNotificationManagerService` 会对常驻前台通知（或 `sing-box` 每秒刷新网速通知）播放提示音 | `cmd appops set <包名> POST_NOTIFICATION ignore` | 无（重启持久生效，不影响前台保活） |
 | 3 | **高德定位固定漂移约 530 米**（东南偏移） | 大众车机 Android 提供的 GPS 坐标本身已是 **GCJ-02（火星坐标）**，高德误当 WGS-84 再加密一次 | 在高德原生加密适配文件 `adapter_history` 中写入 `115^1`（`isLocationDecryptedIntoGcj02=1`） | **零水印**（不使用会出红字水印的 `FuncConfig.dat`） |
-| 4 | **高德车速显示偏高 3.6 倍**（实速 60 km/h 显示 ~216 km/h） | 大众 `CnsGnssLocationProvider` 直接把 **km/h** 填进了 Android 标准要求为 **m/s** 的 `Location.getSpeed()`；高德再 `× 3.6` 导致 3.6 倍错误 | 在同一个 `adapter_history` 中追加 `161^0.277778`（`getGpsSpeedRedressMultiple = 1/3.6`） | **零水印**（实测表显 40 km/h，高德显示 44 km/h） |
+| 4 | **高德车速显示偏高 3.6 倍（及 ≥15 km/h 偏高 2 km/h）**（实速 60 km/h 显示 ~216 km/h；仅除 3.6 后表显 80 显示 82） | 大众 `CnsGnssLocationProvider` 直接把 **km/h** 填进了 Android 标准要求为 **m/s** 的 `Location.getSpeed()`；高德再 `× 3.6` 导致 3.6 倍错误，且高德 9.5 在 `≥15 km/h` 默认额外叠加 `+1.5 km/h` 补偿 | 在同一个 `adapter_history` 中追加 `161^0.277778\|162^-2\|196^15`（先 `× 1/3.6`，再在 `≥15 km/h` 时减 2 km/h 抵消高德默认补偿） | **零水印**（实车验证表显 80 km/h 与高德车速精准对齐） |
 | 5 | **手机高德“发送到车”收不到实时弹窗** | 发送到车走独立长连接 MQTT over TLS（`ssl://cmg.amap.com:443`），不走 `HttpProxyConfig.txt` | `AmapClusterBridge`（或 `sing-box`）监听 `127.0.0.1:18883` 通过 HTTP CONNECT 隧道转发至 `cmg.amap.com:443`，并通过 `aos_ip_config_production.ini` 重定向高德 MQTT 地址到 `ssl://127.0.0.1:18883` | 无（长连接稳定在线，实时推送） |
 
 > **为什么手机蓝牙/Wi-Fi“手车互联”不能用？**  
@@ -57,7 +58,7 @@
 │                                                                    │
 │  [3] 定位防偏移 + 车速校准 (libhsl.so / TurboConfig)                │
 │      读取: /sdcard/amapauto9/AutoDeviceAdapter/adapter_history     │
-│      解密内容: configGroup=115^1|161^0.277778                      │
+│      解密内容: configGroup=115^1|161^0.277778|162^-2|196^15        │
 └──────────────┬──────────────────────────┬──────────────────────────┘
                │ 127.0.0.1:10808          │ 127.0.0.1:18883
                │ (Android 本机回环 lo，内核防火墙放行)
@@ -299,20 +300,22 @@ adb shell "cat /sdcard/amapauto9/aos_ip_config_production.ini"
 关键配置项含义（已通过逆向高德 `classes.dex` 与 `libhsl.so` 实锤确认）：
 - `fileVersion=209912312359`：防止高德联网拉取旧版云控把本地适配覆盖掉；
 - `115^1`：`isLocationDecryptedIntoGcj02 = 1`（告知高德车机 GPS 已是火星坐标，跳过二次加密，**消除 530 米偏移**）；
-- `161^0.277778`：`getGpsSpeedRedressMultiple = 0.277778`（即 `1 / 3.6`，在 `hsl::Pos::GpsDataNotify` 中执行 `speed *= 0.277778`，**精准抵消 3.6 倍车速错误**）。
+- `161^0.277778`：`getGpsSpeedRedressMultiple = 0.277778`（即 `1 / 3.6`，在 `hsl::Pos::GpsDataNotify` 中执行 `speed *= 0.277778`，**精准抵消 3.6 倍车速错误**）；
+- `162^-2` + `196^15`：`getGpsAdjustmentParameter = -2`、`getGpsAdjustmentParameterThreshold = 15`（抵消高德 9.5 在 `≥15 km/h` 时内置的 `+1.5 km/h` 默认补偿，消除「表显 80、高德 82」的固定 +2 偏差，同时不影响低速/停车读数）。
 
 #### 方式 A：直接一键写入（推荐，零依赖，Linux / macOS / Windows 通用）
 
-以下 Base64 对应明文为 `configGroup=115^1|161^0.277778` 的标准 224 字节 V1 加密文件（已实车验证）：
+以下 Base64 对应明文为 `configGroup=115^1|161^0.277778|162^-2|196^15` 的标准 **240 字节** V1 加密文件（已实车验证；**务必在停稳挂 P 挡并先 `am force-stop` 高德后再写入**，防止运行中的高德把内存旧配置回写覆盖）：
 
 ```bash
-# 先备份原文件（如果存在）
+# 先停止高德（避免运行中回写旧配置），并备份原文件
+adb shell "am force-stop com.autonavi.amapauto"
 adb shell "mkdir -p /sdcard/amapauto9/AutoDeviceAdapter && [ -f /sdcard/amapauto9/AutoDeviceAdapter/adapter_history ] && cp /sdcard/amapauto9/AutoDeviceAdapter/adapter_history /sdcard/amapauto9/AutoDeviceAdapter/adapter_history.bak || true"
 
 # 直接在车机 Android 内用 base64 解码写入（无需电脑装 Python/OpenSSL）
-adb shell "echo 'ZetfZht/Y3MPV+EkezyJz9lSCdJ57oqTK4yRIoKm+eVZZubKztbeKsXmkPvqw8JJT8IouE6sJmg+bZqUKplbA80YJ4oHXLg97OnyogetzTiiWoTr8iVZHmRhamOpQu8JDNmt2aTsdAzdCyt2xpkeTXsLogf0HywHL6tDEI09KUSG79FLPuKzDIovbYC9z/eqe5ewQRT9vbOe2Jm88EX+9sRPwc5QIxOQy+R2kLeE8SWvbe96CvU59pJXNEaTwA3t5nwAmACgvyIHGG5URuTHO1hfiR92BZ9aN7f74+sb+i4=' | base64 -d > /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
+adb shell "echo 'ZetfZht/Y3MPV+EkezyJz/mvVBbqSFMlX/08Qkru9yGIzME1fNuJMyWJ4+5RI+X4ox29VSvh2Zo1Jl+9goapkMRiBxEokNQLNeBtyXlUrpkw/RPwgnTzETGWFWv2wj4rJ8C1sCdiVByVxZYSsXHG46Hrwhrsvxr444HOXCZ8W++bkhimflZKaN8XBm37oNRv4GnNsX+AqXG30D54ogAF+pfM5OzOKhRHz56IM/1SNx7gbiBDKCM2J5rqBYHmL8OscrFDC3MycUtITKt0+zFSqJZ/8vpk/J8fDhQgc+k8noE9LP8tzEA24W2J8RCTbjq1' | base64 -d > /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 
-# 检查文件大小（必须正好 224 字节）
+# 检查文件大小（必须正好 240 字节）
 adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 ```
 
@@ -335,11 +338,10 @@ adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 python3 - <<'PY'
 import struct, subprocess
 
-# 如需微调车速（例如高德 >=15km/h 时默认自带 +1.5km/h 补偿，想减 2km/h）：
-# 可改为 "115^1|161^0.277778|162^-2|196^15"
-# Key 162 = getGpsAdjustmentParameter (整数偏移量)
-# Key 196 = getGpsAdjustmentParameterThreshold (触发阈值，默认 0)
-CONFIG_GROUP = "115^1|161^0.277778"
+# 默认已含 >=15km/h 减 2km/h 抵消高德内置 +1.5km/h 补偿（实测表显 80 与高德精准对齐）
+# Key 162 = getGpsAdjustmentParameter (整数偏移量，可按实车微调为 -1 / -2 / -3)
+# Key 196 = getGpsAdjustmentParameterThreshold (触发阈值，默认 0，建议 15)
+CONFIG_GROUP = "115^1|161^0.277778|162^-2|196^15"
 
 payload = (
     "#VW ID.3 2995 GCJ02 + Speed Fix\n"
@@ -370,7 +372,7 @@ adb push adapter_history /sdcard/amapauto9/AutoDeviceAdapter/adapter_history
 ```
 
 **PASS 验收标准**：
-- `ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history` 显示文件大小为 `224` 字节（方式 A）或 16 的整数倍（方式 B，非 0）。
+- `ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history` 显示文件大小为 `240` 字节（方式 A）或 16 的整数倍（方式 B，非 0）。
 
 ---
 
@@ -426,7 +428,7 @@ adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 | 车机冷启动/断电重启后高德又断网了 | 方案 B（`sing-box`）后台服务未自启 | **强烈建议改用方案 A（`AmapClusterBridge.apk`）**，高德启动发广播或收到开机广播时会自动拉起 `10808`/`18883`；若坚持用 `sing-box`，需在其设置里开启开机自启或手动点一下“启动” |
 | `adb devices` 突然变 `offline` 或 `adb connect` 报 `Connection refused` | 车机 AGL 的 `socat 5555` 转发通常是单连接，旧连接没释放会拒收新连接 | 先 `adb disconnect`，等 3 秒再 `adb connect 车机IP:5555`；如仍不行，检查电脑是否仍连在车机 Wi-Fi 热点上 |
 | 屏幕出现红色水印 `本地存在测试文件: FuncConfig.dat` | 残留了之前测试用的 `FuncConfig.dat` | 执行 `adb shell "rm -rf /sdcard/amapauto9/FuncConfig"` 并重启高德 |
-| 高德车速一直稳定比仪表盘快 1~2 km/h | 高德纯 GPS 模式在 `≥15 km/h` 时内置 `+1.5 km/h` 补偿 | 属正常现象；如强迫症想完全贴合表显，可用 Step 5 方式 B 把 `CONFIG_GROUP` 改为 `115^1\|161^0.277778\|162^-2\|196^15` 后重推重启 |
+| 高德车速仍比仪表盘差 ±1~2 km/h | 默认预设已带 `162^-2\|196^15` 抵消高德 `+1.5 km/h` 补偿；不同胎压/轮胎规格可能略有差异 | 先 `am force-stop com.autonavi.amapauto` 停高德，再用 Step 5 方式 B 把 `162^-2` 微调为 `162^-1` / `162^-3`（或去掉 `162/196`）后重推重启 |
 
 ---
 

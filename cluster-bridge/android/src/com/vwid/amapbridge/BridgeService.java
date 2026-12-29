@@ -47,6 +47,7 @@ public class BridgeService extends Service {
     private Thread mHeartbeatThread;
     private BroadcastReceiver mDynReceiver;
     private LocalProxyRelay mProxyRelay;
+    private NatRedirectProxy mNatProxy;
 
     private static class ClientWriter {
         final Socket socket;
@@ -92,7 +93,9 @@ public class BridgeService extends Service {
         startHeartbeat();
         mProxyRelay = new LocalProxyRelay();
         mProxyRelay.start();
-        Log.i(TAG, "BridgeService created on port " + PORT + " + local proxy 10808/18883");
+        mNatProxy = new NatRedirectProxy();
+        mNatProxy.start();
+        Log.i(TAG, "BridgeService created on port " + PORT + " + local proxy 10808/18883 + nat-redirect 10809");
     }
 
     private void startForegroundSafe() {
@@ -295,6 +298,9 @@ public class BridgeService extends Service {
         sRunning = false;
         if (mProxyRelay != null) {
             mProxyRelay.stop();
+        }
+        if (mNatProxy != null) {
+            mNatProxy.stop();
         }
         if (mDynReceiver != null) {
             try { unregisterReceiver(mDynReceiver); } catch (Exception ignored) {}
