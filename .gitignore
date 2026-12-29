@@ -2,7 +2,9 @@
 cluster-bridge/android/build/
 soda-music/.build/
 car-launcher/.build/
+qq-music/.build/
 soda-music/orig-soda.apk
+qq-music/*.apk
 *.idsig
 *.keystore
 *.jks

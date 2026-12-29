@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>QQ音乐车机版 · 公众版改包修复全记录</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9ebee; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; color: #1f2328; }
+  .page { width: 880px; margin: 24px auto; background: #fff; padding: 36px 42px 30px; box-shadow: 0 2px 14px rgba(0,0,0,.08); }
+  h1 { font-size: 21px; margin: 0 0 4px; letter-spacing: .3px; }
+  .meta { font-size: 12px; color: #6b7280; margin-bottom: 14px; }
+  .tldr { background: #eef7f1; border-left: 4px solid #1a7f4b; padding: 10px 14px; font-size: 13px; line-height: 1.65; margin-bottom: 14px; }
+  .tldr b { color: #14532d; }
+  h2 { font-size: 14px; margin: 18px 0 6px; padding-left: 8px; border-left: 3px solid #2f6fd6; }
+  p, li { font-size: 12.5px; line-height: 1.65; }
+  ul, ol { margin: 4px 0 0; padding-left: 20px; }
+  code { background: #f2f4f7; padding: 1px 5px; border-radius: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #b42318; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+  th, td { border: 1px solid #d9dee3; padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #f5f7f9; font-weight: 600; }
+  .ok { color: #1a7f4b; font-weight: 600; }
+  .bad { color: #b42318; font-weight: 600; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 6px; font-size: 11.5px; line-height: 1.6; overflow: auto; margin: 4px 0; }
+  .tag { display: inline-block; font-size: 10.5px; padding: 1px 6px; border-radius: 3px; margin-right: 4px; }
+  .tag.c { background: #e6f4ea; color: #1a7f4b; }
+  .tag.u { background: #fff4e5; color: #9a6700; }
+  .foot { margin-top: 14px; padding-top: 8px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #6b7280; }
+  @media print { body { background: #fff; } .page { box-shadow: none; margin: 0; width: 100%; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>QQ音乐车机版 · 公众版改包修复全记录</h1>
+  <div class="meta">2026-12-29 · 真机：Samsung SM-F711U（Android 15, arm64）· QQ音乐车机版 3.18.0.3 · <code>com.tencent.qqmusiccar.pub</code></div>
+
+  <div class="tldr">
+    <b>三个问题、三个根因、七项改动（含签名还原与车机代理增强）：</b><br>
+    ① <b>重签名后推荐页加载失败</b> → <code>musics.fcg</code> 走 MER 签名，服务端回 code 2000 → 改走不加密接口 <code>musicu.fcg</code>；<br>
+    ② <b>改包名 .pub 后卡启动页/灰屏</b> → BootLoader 启动任务硬编码进程名 <code>com.tencent.qqmusiccar</code> → <code>BLUtils.e()</code> 加 <code>.pub</code> 进程名兼容；<br>
+    ③ <b>QUIC 降级与车机增强</b> → 7 文件 16 处去 <code>-quic</code> 域名 + <code>SignatureSpoof</code>（还原腾讯原版签名）+ <code>VwProxyEnv</code>（优先 10808 高德代理桥）。<br>
+    最终产物：<code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（包名 <code>com.tencent.qqmusiccar.pub</code>，显示名「QQ音乐公众版」，SHA-256 <code>25ed937b…9dbed6</code>，真机验证通过；APK 不入库）。
+  </div>
+
+  <h2>一、对照实验矩阵（<span class="tag c">Confirmed</span> 真机实测）</h2>
+  <table>
+    <tr><th style="width:14%">包名</th><th style="width:12%">签名</th><th style="width:30%">代码</th><th>结果</th></tr>
+    <tr><td>原包名</td><td>官方</td><td>原版</td><td class="ok">正常（基线）</td></tr>
+    <tr><td>原包名</td><td>自有</td><td>原版</td><td class="bad">启动正常、推荐页「加载失败」（musics.fcg 全 code 2000）</td></tr>
+    <tr><td>原包名</td><td>自有</td><td>+ 修① musicu</td><td class="ok">推荐页完整加载</td></tr>
+    <tr><td>.pub</td><td>自有</td><td>原版 + 改包名</td><td class="bad">卡空壳启动页 / 灰屏（未触发完整初始化）</td></tr>
+    <tr><td>.pub</td><td>自有</td><td>+ 修①</td><td class="bad">仍卡空壳启动页 / 灰屏（与签名/接口无关）</td></tr>
+    <tr><td>.pub</td><td>自有</td><td>+ 修① + 修② BLUtils</td><td class="ok">弹协议 → 同意 → 推荐页完整加载 → 二次冷启动正常</td></tr>
+    <tr><td>.pub</td><td>自有</td><td>+ 修① + 修② + 签名/代理 + 去 -quic</td><td class="ok">推荐页正常，且 /proc/net/udp 无 UDP 443 连接</td></tr>
+  </table>
+
+  <h2>二、问题①：重签名后推荐页「加载失败」</h2>
+  <ul>
+    <li><b>根因</b>：推荐接口 <code>car.y.qq.com/cgi-bin/musics.fcg</code> 请求头带 <code>M-Encoding: m1</code> + <code>sign</code> + <code>mask</code>（native <code>libmer.so</code> 计算）；重签名后服务端对其所有 module 调用只回业务码 <b>2000</b>（HTTP 200、data 为空）→ 推荐页「加载失败」。其它接口（trpc / tmead / report / qmlisten）均正常。</li>
+    <li><b>证据链</b>：MITM 明文（注入 network_security_config 信任 user CA + 手机装 mitmproxy CA）→ 排除 openapi <code>CommonBody.sign</code> 与 qimei <code>sign</code>（均不含证书指纹）→ <code>CarMerAdapter.a()</code> 比较 <code>QQMusicCGIConfig.b</code>（defaultSignCgi）与请求 cgi，相等才签名 → 同域另有不加密 <code>musicw/musicu.fcg</code>。</li>
+    <li><b>修复</b>（1 行字符串，<code>QQMusicCGIConfig.smali:74</code>）：</li>
+  </ul>
+  <pre>- const-string v1, "car.y.qq.com/cgi-bin/musics.fcg"
++ const-string v1, "car.y.qq.com/cgi-bin/musicu.fcg"</pre>
+
+  <h2>三、问题②：改包名 .pub 后卡启动页 / 灰屏</h2>
+  <ul>
+    <li><b>根因</b>：各主进程启动任务（分别继承 <code>BaseSyncTask / BaseBootTask / Task</code>，如 <code>MainViewTask / EdgeTask / AdInitTask / NetWorkInitTask / SkinManagerTask / LifeCycleTask / LoginInitTask / PlayerInitTask / …</code>）构造时把「要求进程名」硬编码为 <code>"com.tencent.qqmusiccar"</code>。<code>Task.z()</code> 执行前调用 <code>BLUtils.e(当前进程名, 要求进程名)</code> 过滤；原逻辑只判 <code>"ALL_PROCESS".equals(req) || req.equals(cur)</code>。改包名后当前进程名 <code>com.tencent.qqmusiccar.pub</code> 永不匹配 → <b>主进程启动任务全部被静默跳过</b> → <code>MainViewTask</code>（<code>startMainView</code>）与 <code>EdgeTask</code>（<code>OpenApiSDK.init / CoreAds / NetWorkInit</code>）全不跑 → 卡在 <code>android:id/content</code> 为空的 <code>AppStarterActivity</code>（表现为 <code>#292D3B</code> 灰屏）。</li>
+    <li><b>日志特征</b>：仅 <code>LiteInitTask</code> 等 <code>ALL_PROCESS</code> 任务运行，无 <code>MainViewTask / EdgeTask / OpenApiSDK / CoreAds / workAfterPrivacyAgree</code>，且出现 <code>SDKException: SDK已销毁或未初始化</code>。</li>
+    <li><b>排除项（岔路）</b>：<code>NoClassDefFoundError: BaseCgiRequest / Global$GlobalListener</code>（原版也有，红鲱鱼）、<code>ImportantPreferences</code> 协议状态、5 处硬编码 authority（已同步 .pub，非主因）、旧判断「签名绑定登录态」。</li>
+    <li><b>修复</b>（<code>smali/com/tencent/bootloader/BLUtils.smali</code> 的 <code>e()</code>，smali 用 <code>String.replace(CharSequence,CharSequence)</code> 实现）：</li>
+  </ul>
+  <pre>if ("ALL_PROCESS".equals(required) || required.equals(current)) return true;
+if (current == null || required == null) return false;
+return required.equals(current.replace("com.tencent.qqmusiccar.pub", "com.tencent.qqmusiccar"));</pre>
+  <p style="margin:2px 0 0">同时兼容主进程 <code>…pub</code> 与子进程 <code>…pub:xxx</code>；原包名行为完全不变。</p>
+
+  <h2>四、最终产物与改动清单</h2>
+  <table>
+    <tr><th style="width:18%">项</th><th>值</th></tr>
+    <tr><td>最终文件</td><td><code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（84,657,223 字节，不入库；基础修复里程碑包为 <code>qqmusiccar-pub-musicu-fix.apk</code>，SHA-256 <code>67ddbae5…1a98d</code>）</td></tr>
+    <tr><td>包名 / 显示名</td><td><code>com.tencent.qqmusiccar.pub</code> / QQ音乐公众版</td></tr>
+    <tr><td>签名</td><td class="ok">v1/v2/v3 全通过；证书 SHA-256 <code>ecdd486f…0f4e5</code>（自有 keystore <code>qqmusic.jks</code>，alias <code>qqmusic</code>）</td></tr>
+    <tr><td>APK SHA-256</td><td><code>25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6</code></td></tr>
+    <tr><td>全部改动（7 项）</td><td>① <code>QQMusicCGIConfig</code>：<code>musics.fcg</code>→<code>musicu.fcg</code>　② <code>BLUtils.e()</code>：<code>.pub</code> 进程名兼容　③ Manifest：package/authorities/permissions/taskAffinity 同步 <code>.pub</code>　④ 显示名改「QQ音乐公众版」　⑤ 5 处 smali 硬编码 authority 同步 <code>.pub</code>　⑥ <code>classes7.dex</code>：<code>SignatureSpoof</code> + <code>VwProxyEnv</code>　⑦ 7 文件 16 处去 <code>-quic</code> 域名</td></tr>
+  </table>
+
+  <h2>五、真机验证</h2>
+  <ul>
+    <li>首启 <b>正常弹出用户协议</b>（旧 .pub 版从不弹）；点同意 → <code>workAfterPrivacyAgree → EdgeTask → OpenApiSDK: QQMusic SDK start, ver:5.2.68 → CoreAds: init</code> 整条链执行。</li>
+    <li><b>推荐页完整加载</b>：为你推荐 / 猜你喜欢 / 大家都在听 / 自驾出行 / 你的歌单宝藏库。</li>
+    <li><b>二次冷启动正常</b>（y.gtimg.cn×31、qpic×8、car.y.qq.com×4…），正常弹扫码登录框。</li>
+    <li>截图：<code>evidence/pub-privacy-dialog.png</code>、<code>evidence/pub-recommend-loaded.png</code>、<code>evidence/pub-recommend-2nd-launch.png</code></li>
+  </ul>
+
+  <h2>六、踩坑记录</h2>
+  <ul>
+    <li><code>adb reverse</code> 随 adb daemon 回收，对照测试必须后台循环保活，否则出现「官方也失败」假阴性。</li>
+    <li>release 版网络日志被关 → 只能 MITM 取明文；协议按钮需 <code>uiautomator dump</code> 取精确坐标再点。</li>
+    <li>apktool 重打包 smali diff 有大量噪声（字段默认值），需看语义改动。</li>
+  </ul>
+
+
+  <h2>七、后续增强（2026-12-29 下午）</h2>
+  <ul>
+    <li><b>SignatureSpoof 签名还原</b>（借鉴汽水音乐）：新增 <code>classes7.dex</code>（<code>com.vwid.qqproxy.SignatureSpoof</code>），Hook <code>PackageInfo.CREATOR</code> + <code>IPackageManager</code>，把 <code>com.tencent.qqmusiccar.pub</code> 签名还原为腾讯原版证书（MD5 <code>cbd27cd7…0f0799</code> / SHA256 <code>bf3db8c6…fa1e</code>）；注入 <code>MusicApplication.attachBaseContext()</code> 开头。日志：<code>QQSig: installed: creatorHook=true ipmHook=true</code>。</li>
+    <li><b>VwProxyEnv 内置代理 env</b>：<code>Os.setenv</code> 设 http_proxy/https_proxy/no_proxy + <code>System.setProperty</code> 同步 Java 层；优先级：探测 <code>127.0.0.1:10808</code>（高德代理桥 AmapClusterBridge，已 B2C 白名单、回环任意 UID 可达）→ 系统 global http_proxy → <code>http://[fd53:7cb8:383:3::108]:50007</code>。</li>
+    <li><b>去 -quic 域名</b>：7 文件 16 处 <code>qplaycloud-quic.y.qq.com</code> → <code>qplaycloud.y.qq.com</code>；真机 <code>/proc/net/udp</code> 中 UDP 443 ESTABLISHED 连接消失，全部走 TCP 443 经代理。</li>
+    <li><b>手机代理环境模拟</b>：<code>settings put global http_proxy 127.0.0.1:10808</code> + <code>adb reverse tcp:10808 → tcp:18080</code>（保活）→ 本机仅 TCP 网关 18080 → 7890；车机等价物为高德代理桥 127.0.0.1:10808 → [fd53:7cb8:383:3::108]:50007。</li>
+    <li><b>最新产物</b>：<code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>，SHA-256 <code>25ed937b…9dbed6</code>。</li>
+  </ul>
+
+  <div class="foot">
+    证据分级：<span class="tag c">Confirmed</span> 为真机/本机可复现实测 · 文档生成于 2026-12-29 · 同步文件：<code>qqmusic-resign-fix-onepager.md</code> / <code>../QQ-MUSIC.md</code>
+  </div>
+
+</div>
+</body>
+</html>
