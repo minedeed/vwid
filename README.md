@@ -15,7 +15,7 @@
 | [`SODA-MUSIC.md`](SODA-MUSIC.md) | **第三部分**：**汽水音乐车机版（`com.luna.music.car`）零 Root 联网播放 + 扫码登录修复方案**（应用内 `127.0.0.1` 回环中继 + 证书指纹还原） |
 | [`soda-music/`](soda-music/) | **汽水音乐补丁源码、构建脚本与成品 APK**：`soda-music-vw-relay.apk` + `LocalMediaRelay.java` + `SignatureSpoof.java` + `build.sh` |
 | [`QQ-MUSIC.md`](QQ-MUSIC.md) | **第四部分**：**QQ音乐车机版「公众版」（`com.tencent.qqmusiccar.pub`）改包与联网全记录**（重签名推荐页修复、BootLoader 进程名兼容、去 `-quic` 降级 TCP、签名还原与 `10808` 代理桥接入） |
-| [`qq-music/`](qq-music/) | **QQ音乐公众版增强源码、一页总结与验证截图**：`SignatureSpoof.java` + `VwProxyEnv.java` + `evidence/` + 一页总结（不含 APK 与密钥） |
+| [`qq-music/`](qq-music/) | **QQ音乐公众版成品 APK、增强源码、一页总结与验证截图**：`qqmusiccar-pub-musicu-sigproxy-noquic.apk` + `SignatureSpoof.java` + `VwProxyEnv.java` + `evidence/`（不含原包与密钥） |
 | [`cluster-bridge/android/`](cluster-bridge/android/) | **核心二合一 APK**：`AmapClusterBridge.apk`（v1.1.1，仅 21 KB，无 Root），同时提供 **免 `sing-box` 本地代理桥（`10808` + `18883`）** + **高德广播转发（`39003`）** |
 | [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 | [`car-launcher/`](car-launcher/) | **车机应用启动器（v1.2.0，29 KB）**：横屏大图标聚合全部安卓 App，内置一键唤起隐藏的「安卓车载设置（`CarSettings`）」、长按直弹系统卸载、批量卸载模式与置顶 |

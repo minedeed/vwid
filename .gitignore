@@ -4,7 +4,7 @@ soda-music/.build/
 car-launcher/.build/
 qq-music/.build/
 soda-music/orig-soda.apk
-qq-music/*.apk
+qq-music/orig-qqmusiccar.apk
 *.idsig
 *.keystore
 *.jks

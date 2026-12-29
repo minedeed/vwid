@@ -244,7 +244,7 @@ adb reverse tcp:50007 tcp:18080
 
 | 项 | 值 |
 |---|---|
-| 文件 | `qqmusiccar-pub-musicu-sigproxy-noquic.apk`（本地构建产物，不入 Git 仓库） |
+| 文件 | [`qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk`](qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk) |
 | 大小 | 84,657,223 字节 |
 | 包名 | `com.tencent.qqmusiccar.pub` |
 | 显示名 | QQ音乐公众版 |

@@ -39,7 +39,7 @@
     ① <b>重签名后推荐页加载失败</b> → <code>musics.fcg</code> 走 MER 签名，服务端回 code 2000 → 改走不加密接口 <code>musicu.fcg</code>；<br>
     ② <b>改包名 .pub 后卡启动页/灰屏</b> → BootLoader 启动任务硬编码进程名 <code>com.tencent.qqmusiccar</code> → <code>BLUtils.e()</code> 加 <code>.pub</code> 进程名兼容；<br>
     ③ <b>QUIC 降级与车机增强</b> → 7 文件 16 处去 <code>-quic</code> 域名 + <code>SignatureSpoof</code>（还原腾讯原版签名）+ <code>VwProxyEnv</code>（优先 10808 高德代理桥）。<br>
-    最终产物：<code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（包名 <code>com.tencent.qqmusiccar.pub</code>，显示名「QQ音乐公众版」，SHA-256 <code>25ed937b…9dbed6</code>，真机验证通过；APK 不入库）。
+    最终产物：<code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（包名 <code>com.tencent.qqmusiccar.pub</code>，显示名「QQ音乐公众版」，SHA-256 <code>25ed937b…9dbed6</code>，真机验证通过）。
   </div>
 
   <h2>一、对照实验矩阵（<span class="tag c">Confirmed</span> 真机实测）</h2>
@@ -78,7 +78,7 @@ return required.equals(current.replace("com.tencent.qqmusiccar.pub", "com.tencen
   <h2>四、最终产物与改动清单</h2>
   <table>
     <tr><th style="width:18%">项</th><th>值</th></tr>
-    <tr><td>最终文件</td><td><code>qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（84,657,223 字节，不入库；基础修复里程碑包为 <code>qqmusiccar-pub-musicu-fix.apk</code>，SHA-256 <code>67ddbae5…1a98d</code>）</td></tr>
+    <tr><td>最终文件</td><td><code>qq-music/qqmusiccar-pub-musicu-sigproxy-noquic.apk</code>（84,657,223 字节；基础修复里程碑包为 <code>qqmusiccar-pub-musicu-fix.apk</code>，SHA-256 <code>67ddbae5…1a98d</code>，不入库）</td></tr>
     <tr><td>包名 / 显示名</td><td><code>com.tencent.qqmusiccar.pub</code> / QQ音乐公众版</td></tr>
     <tr><td>签名</td><td class="ok">v1/v2/v3 全通过；证书 SHA-256 <code>ecdd486f…0f4e5</code>（自有 keystore <code>qqmusic.jks</code>，alias <code>qqmusic</code>）</td></tr>
     <tr><td>APK SHA-256</td><td><code>25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6</code></td></tr>

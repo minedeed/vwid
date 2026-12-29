@@ -11,7 +11,7 @@
 2. **改包名 `.pub` 后卡启动页 / 灰屏** → BootLoader 启动任务把「要求进程名」硬编码成 `com.tencent.qqmusiccar`，`.pub` 下进程名不匹配导致主进程启动任务被跳过；修复＝`BLUtils.e()` 加 `.pub` 进程名兼容。
 3. **QUIC/UDP 443 未降级 + 车机代理与签名增强** → 7 文件 16 处去 `-quic` 域名关闭 QUIC，并新增 `SignatureSpoof`（还原腾讯原版签名）与 `VwProxyEnv`（优先走 `127.0.0.1:10808` 高德代理桥）。
 
-最终产物：`qqmusiccar-pub-musicu-sigproxy-noquic.apk`（包名 `com.tencent.qqmusiccar.pub`，显示名「QQ音乐公众版」，SHA-256 `25ed937b...9dbed6`，真机验证通过；APK 不随仓库分发，基础修复里程碑包为 `qqmusiccar-pub-musicu-fix.apk`）。
+最终产物：[`qqmusiccar-pub-musicu-sigproxy-noquic.apk`](qqmusiccar-pub-musicu-sigproxy-noquic.apk)（包名 `com.tencent.qqmusiccar.pub`，显示名「QQ音乐公众版」，SHA-256 `25ed937b...9dbed6`，真机验证通过；基础修复里程碑包 `qqmusiccar-pub-musicu-fix.apk` 未入库）。
 
 ---
 
@@ -206,7 +206,7 @@ adb shell "settings put global verifier_verify_adb_installs 1; settings put glob
 
 | 项 | 值 |
 |---|---|
-| 文件 | `qqmusiccar-pub-musicu-sigproxy-noquic.apk`（本地构建产物，不入库） |
+| 文件 | [`qqmusiccar-pub-musicu-sigproxy-noquic.apk`](qqmusiccar-pub-musicu-sigproxy-noquic.apk) |
 | SHA-256 | `25ed937b17511de3a3ee33b9c65c6a6e61acef68f3b29c2a8bcc76c9ee9dbed6` |
 | 全部改动 | ① `musicu.fcg`　② `BLUtils.e` 进程名兼容　③ Manifest `.pub` 包名/权限/authority　④ 显示名「QQ音乐公众版」　⑤ 5 处 smali 硬编码 authority 同步 `.pub`　⑥ `SignatureSpoof` + `VwProxyEnv`（`classes7.dex`，优先 10808 桥）　⑦ 7 文件 16 处去 `-quic` 域名 |
 
