@@ -7,10 +7,13 @@
   # 1. 生成默认大众 ID 2995 修复文件（530m 偏移修复 115^1 + 3.6x 车速修正 161^0.277778 + 抵消高德默认 +1.5~2km/h 补偿 162^-2|196^15）
   python3 scripts/gen_adapter_history.py -o adapter_history
 
-  # 2. 自定义参数（例如微调为减 1km/h 或不减偏移）
+  # 2. 生成“独立导航音频通道（不打断 CarPlay）”版本（追加 10^1，需配合 AGL 侧 nav-audio-fix 防 0.5x 慢速补丁）
+  python3 scripts/gen_adapter_history.py --nav-audio -o configs/adapter_history_nav_audio
+
+  # 3. 自定义参数（例如微调为减 1km/h 或不减偏移）
   python3 scripts/gen_adapter_history.py --config-group "115^1|161^0.277778|162^-1|196^15" -o adapter_history
 
-  # 3. 解密查看车机上拉取下来的 adapter_history 内容
+  # 4. 解密查看车机上拉取下来的 adapter_history 内容
   python3 scripts/gen_adapter_history.py --decode configs/adapter_history
 """
 
@@ -79,6 +82,12 @@ def main() -> int:
         help="Value for configGroup (default: '115^1|161^0.277778|162^-2|196^15')",
     )
     parser.add_argument(
+        "--nav-audio",
+        action="store_true",
+        help="Prepend '10^1|' (isUserHighVersionAudioApi=1, Android USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) "
+             "so Gaode uses ANN_AMP_ANDROID_NAV without pausing CarPlay (pair with nav-audio-fix on AGL)",
+    )
+    parser.add_argument(
         "--file-version",
         default="209912312359",
         help="fileVersion to prevent cloud overwrite (default: 209912312359)",
@@ -91,12 +100,16 @@ def main() -> int:
         print(decrypt_v1(data), end="")
         return 0
 
-    props = build_properties(args.config_group, args.file_version)
+    config_group = args.config_group
+    if args.nav_audio and not any(part.startswith("10^") for part in config_group.split("|")):
+        config_group = f"10^1|{config_group}"
+
+    props = build_properties(config_group, args.file_version)
     ct = encrypt_v1(props)
     assert decrypt_v1(ct) == props, "Round-trip verification failed!"
     with open(args.output, "wb") as f:
         f.write(ct)
-    print(f"OK: wrote {args.output} ({len(ct)} bytes), configGroup={args.config_group}")
+    print(f"OK: wrote {args.output} ({len(ct)} bytes), configGroup={config_group}")
     return 0
 
 

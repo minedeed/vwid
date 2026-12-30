@@ -16,14 +16,17 @@
 | [`soda-music/`](soda-music/) | **汽水音乐补丁源码、构建脚本与成品 APK**：`soda-music-vw-relay.apk` + `LocalMediaRelay.java` + `SignatureSpoof.java` + `build.sh` |
 | [`QQ-MUSIC.md`](QQ-MUSIC.md) | **第四部分**：**QQ音乐车机版「公众版」（`com.tencent.qqmusiccar.pub`）改包与联网全记录**（重签名推荐页修复、BootLoader 进程名兼容、逻辑层禁 XQUIC、禁 TP2P 消除 30s 切歌卡顿、禁 `TmePush` 刷屏、砍通知栏常驻、签名还原与 `10808` 代理桥接入） |
 | [`qq-music/`](qq-music/) | **QQ音乐公众版成品 APK、增强源码、补丁脚本、一页总结与验证截图**：`qqmusiccar-pub-musicu-sigproxy-noquic-nop2p-nonotif.apk` + `SignatureSpoof.java` + `VwProxyEnv.java` + `apply_fastswitch_patch.py` + `evidence/`（不含原包与密钥） |
+| [`NAV-AUDIO-FIX.md`](NAV-AUDIO-FIX.md) | **第五部分**：**高德 9.5 独立导航音频通道修复指南**（不暂停 CarPlay 音乐、保留高德原声语音包、通过 AGL `LD_PRELOAD` 修复 ICAS3 2995 立体声→单声道 0.5× 慢速 Bug、独立导航音量与娱乐淡出 `attenuationNavigation` 调节、附 B2C `50007` TCP DNS 死锁 `edns0` 修复） |
+| [`nav-audio-fix/`](nav-audio-fix/) | **AGL 防慢速混音补丁源码、预编译 ARM64 `.so` 与启停脚本**：`audiogateway_nav_mono.c` + `libaudiogateway_nav_mono.so`（6.1 KB，拦截 `sm_playback` 无路径竞态）+ `build.sh` + `boot-start.sh` + `uninstall.sh` |
 | [`cluster-bridge/android/`](cluster-bridge/android/) | **核心二合一 APK**：`AmapClusterBridge.apk`（v1.1.1，仅 21 KB，无 Root），同时提供 **免 `sing-box` 本地代理桥（`10808` + `18883`）** + **高德广播转发（`39003`）** |
 | [`cluster-bridge/agl/`](cluster-bridge/agl/) | AGL Linux 端 KIPC 仪表盘/灯光桥接守护进程（`amap-cluster-bridge.py` + `systemd` 自启） |
 | [`car-launcher/`](car-launcher/) | **车机应用启动器（v1.2.0，29 KB）**：横屏大图标聚合全部安卓 App，内置一键唤起隐藏的「安卓车载设置（`CarSettings`）」、长按直弹系统卸载、批量卸载模式与置顶 |
 | [`configs/HttpProxyConfig.txt`](configs/HttpProxyConfig.txt) | 高德 C++ 网络层代理配置（`http=127.0.0.1:10808`） |
 | [`configs/aos_ip_config_production.ini`](configs/aos_ip_config_production.ini) | 高德 MQTT 发送到车重定向配置（`[MQTT_URL]=9999`） |
 | [`configs/adapter_history`](configs/adapter_history) | 预生成的 240 字节无水印加密适配文件（`115^1\|161^0.277778\|162^-2\|196^15`，定位纠偏 + 3.6× 车速校准 + `-2 km/h` 补偿对齐仪表盘） |
+| [`configs/adapter_history_nav_audio`](configs/adapter_history_nav_audio) | 预生成的 240 字节加密适配文件（在默认基础上追加 `10^1` 独立导航通道，**需配合 `nav-audio-fix/` 使用**，详见 [`NAV-AUDIO-FIX.md`](NAV-AUDIO-FIX.md)） |
 | [`configs/local-proxy.json`](configs/local-proxy.json) | （备选）`sing-box` 无 VPN 纯本地代理配置（`10808` + `18883` → B2C `50007`） |
-| [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，可自定义 `115/161/162/196`） |
+| [`scripts/gen_adapter_history.py`](scripts/gen_adapter_history.py) | 零第三方依赖生成 / 解密脚本（Python 3 + OpenSSL，支持 `--nav-audio` 及自定义 `10/115/161/162/196`） |
 
 ---
 
@@ -431,6 +434,8 @@ adb shell "ls -la /sdcard/amapauto9/AutoDeviceAdapter/adapter_history"
 | `adb devices` 突然变 `offline` 或 `adb connect` 报 `Connection refused` | 车机 AGL 的 `socat 5555` 转发通常是单连接，旧连接没释放会拒收新连接 | 先 `adb disconnect`，等 3 秒再 `adb connect 车机IP:5555`；如仍不行，检查电脑是否仍连在车机 Wi-Fi 热点上 |
 | 屏幕出现红色水印 `本地存在测试文件: FuncConfig.dat` | 残留了之前测试用的 `FuncConfig.dat` | 执行 `adb shell "rm -rf /sdcard/amapauto9/FuncConfig"` 并重启高德 |
 | 高德车速仍比仪表盘差 ±1~2 km/h | 默认预设已带 `162^-2\|196^15` 抵消高德 `+1.5 km/h` 补偿；不同胎压/轮胎规格可能略有差异 | 先 `am force-stop com.autonavi.amapauto` 停高德，再用 Step 5 方式 B 把 `162^-2` 微调为 `162^-1` / `162^-3`（或去掉 `162/196`）后重推重启 |
+| 高德一播报就会暂停 CarPlay 音乐 | 高德默认走媒体娱乐通道（`ENT_AMP_ONLINE_APP`），与 CarPlay 互斥 | 按 [`NAV-AUDIO-FIX.md`](NAV-AUDIO-FIX.md) 启用 `10^1` 独立导航通道并部署 AGL `nav-audio-fix` 混音防慢速补丁 |
+| 只有 Via 浏览器能联网，高德/播放器全部断网 | B2C 网关 `http-gateway.service`（`:50007`）因 `resolv.conf` 缺少 `edns0` 在大 DNS 响应回退 TCP 53 时死锁 | 在 AGL 侧对应 `resolv.conf` 的 `options` 中追加 `edns0` 并重启 `http-gateway.service`，详见 [`NAV-AUDIO-FIX.md`](NAV-AUDIO-FIX.md#七附排障记录--为何有时只有-via-浏览器能联网其他播放器高德全断网b2c-50007-tcp-dns-死锁) |
 
 ---
 
